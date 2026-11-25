@@ -2,14 +2,13 @@ import { createEffect, createRoot, on } from "solid-js";
 import { KeymapLayout, Layout } from "@monkeytype/schemas/configs";
 import { getConfig } from "../config/store";
 import { setConfig } from "../config/setters";
-import { playTimeWarning } from "../audio";
 import {
   highlightKeymapKey,
   setLayoutfluidTimerText,
   setLayoutfluidTimerVisible,
 } from "../states/test";
 import { capitalizeFirstLetter } from "../utils/strings";
-import { getTestSettings, getTestTimeLimit } from "./engine/test-settings";
+import { getTestSettings } from "./engine/test-settings";
 import { getCurrentInput } from "./engine/events/data";
 import { getTimerTick } from "./engine/test-timer";
 import * as TestWords from "./engine/test-words";
@@ -18,17 +17,6 @@ import * as TestWords from "./engine/test-words";
 // The tick signal is written once per tick, catch-up ticks included, and the
 // effects run synchronously on that write, so they fire on the correct
 // seconds, before the timer checks the time limit.
-
-function timeWarning(testTime: number): void {
-  if (getConfig.playTimeWarning === "off") return;
-  const maxTime = getTestTimeLimit();
-  if (
-    maxTime !== undefined &&
-    testTime === maxTime - parseInt(getConfig.playTimeWarning, 10)
-  ) {
-    void playTimeWarning();
-  }
-}
 
 // layoutfluid funbox: T6b+ turns it into an engine plugin timing hook
 function layoutfluid(time: number): void {
@@ -83,7 +71,6 @@ createRoot(() => {
       (tick) => {
         // 0: the timer (re)started, no tick yet
         if (tick === 0) return;
-        timeWarning(tick);
         layoutfluid(tick);
       },
       { defer: true },

@@ -124,14 +124,6 @@ describe("config.ts", () => {
         },
         { given: { showAverage: "wpm" }, expected: { showAverage: "speed" } },
         {
-          given: { playSoundOnError: true },
-          expected: { playSoundOnError: "1" },
-        },
-        {
-          given: { playSoundOnError: false },
-          expected: { playSoundOnError: "off" },
-        },
-        {
           given: { showTimerProgress: false },
           expected: { timerStyle: "off" },
         },
@@ -171,7 +163,6 @@ describe("config.ts", () => {
           given: { showLiveAcc: true, timerStyle: "off" },
           expected: { liveAccStyle: "mini" },
         },
-        { given: { soundVolume: "0.5" }, expected: { soundVolume: 0.5 } },
         { given: { funbox: "none" }, expected: { funbox: [] } },
         {
           given: { funbox: "58008#read_ahead" },

@@ -71,10 +71,6 @@ function replaceLegacyValues(
     configObj.showAverage = "speed";
   }
 
-  if (typeof configObj.playSoundOnError === "boolean") {
-    configObj.playSoundOnError = configObj.playSoundOnError ? "1" : "off";
-  }
-
   if (
     //@ts-expect-error legacy configs
     configObj.showTimerProgress === false &&
@@ -117,10 +113,6 @@ function replaceLegacyValues(
       val = configObj.timerStyle as ConfigSchemas.LiveSpeedAccBurstStyle;
     }
     configObj.liveAccStyle = val;
-  }
-
-  if (typeof configObj.soundVolume === "string") {
-    configObj.soundVolume = parseFloat(configObj.soundVolume);
   }
 
   if (typeof configObj.funbox === "string") {

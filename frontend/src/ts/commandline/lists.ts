@@ -121,14 +121,6 @@ export const commands: CommandsSubgroup = {
       "codeUnindentOnBackspace",
     ),
 
-    //sound
-    ...buildCommands(
-      "soundVolume",
-      "playSoundOnClick",
-      "playSoundOnError",
-      "playTimeWarning",
-    ),
-
     //caret
     ...buildCommands(
       "smoothCaret",

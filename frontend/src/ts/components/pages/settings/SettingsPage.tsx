@@ -1,7 +1,6 @@
 import { createSignal, JSXElement, Show } from "solid-js";
 import { z } from "zod";
 
-import { playTimeWarning, previewClick, previewError } from "../../../audio";
 import { isAuthenticated } from "../../../auth/state";
 import { resetConfig } from "../../../config/lifecycle";
 import { getConfig } from "../../../config/store";
@@ -35,7 +34,6 @@ import { MinBurst } from "./custom-setting/MinBurst";
 import { MinSpeed } from "./custom-setting/MinSpeed";
 import { PaceCaret } from "./custom-setting/PaceCaret";
 import { Presets } from "./custom-setting/Presets";
-import { SoundVolume } from "./custom-setting/SoundVolume";
 import { Tags } from "./custom-setting/Tags";
 import { Theme } from "./custom-setting/Theme";
 import { QuickNav } from "./QuickNav";
@@ -100,33 +98,6 @@ export function SettingsPage(): JSXElement {
           <SearchableAutoSetting key="lazyMode" />
           <Layout />
           <SearchableAutoSetting key="codeUnindentOnBackspace" />
-        </Section>
-        <Section title="sound">
-          <SoundVolume />
-          <SearchableAutoSetting
-            key="playSoundOnClick"
-            wide
-            onOptionClick={(option) => {
-              if (option === "off") return;
-              void previewClick(option);
-            }}
-          />
-          <SearchableAutoSetting
-            key="playSoundOnError"
-            wide
-            onOptionClick={(option) => {
-              if (option === "off") return;
-              void previewError(option);
-            }}
-          />
-          <SearchableAutoSetting
-            key="playTimeWarning"
-            wide
-            onOptionClick={(option) => {
-              if (option === "off") return;
-              void playTimeWarning();
-            }}
-          />
         </Section>
         <Section title="caret">
           <SearchableAutoSetting key="smoothCaret" />

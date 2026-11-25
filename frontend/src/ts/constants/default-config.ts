@@ -66,9 +66,6 @@ const obj: Config = {
   alwaysShowWordsHistory: false,
   singleListCommandLine: "on",
   capsLockWarning: true,
-  playSoundOnError: "off",
-  playSoundOnClick: "off",
-  soundVolume: 0.5,
   startGraphsAtZero: true,
   showOutOfFocusWarning: true,
   paceCaret: "off",
@@ -104,7 +101,6 @@ const obj: Config = {
   tapeMode: "off",
   tapeMargin: 50,
   maxLineWidth: 0,
-  playTimeWarning: "off",
 };
 
 export function getDefaultConfig(): Config {

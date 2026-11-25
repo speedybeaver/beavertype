@@ -136,43 +136,6 @@ export type KeymapSize = z.infer<typeof KeymapSizeSchema>;
 export const SingleListCommandLineSchema = z.enum(["manual", "on"]);
 export type SingleListCommandLine = z.infer<typeof SingleListCommandLineSchema>;
 
-export const PlaySoundOnErrorSchema = z.enum(["off", "1", "2", "3", "4"]);
-export type PlaySoundOnError = z.infer<typeof PlaySoundOnErrorSchema>;
-
-export const PlaySoundOnClickSchema = z.enum([
-  "off",
-  "1",
-  "2",
-  "3",
-  "4",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
-  "10",
-  "11",
-  "12",
-  "13",
-  "14",
-  "15",
-  "16",
-  "17",
-  "18",
-  "19",
-  "20",
-  "21",
-  "22",
-  "23",
-  "24",
-  "25",
-  "26",
-]);
-export type PlaySoundOnClick = z.infer<typeof PlaySoundOnClickSchema>;
-
-export const SoundVolumeSchema = z.number().min(0).max(1);
-export type SoundVolume = z.infer<typeof SoundVolumeSchema>;
-
 export const PaceCaretSchema = z.enum([
   "off",
   "average",
@@ -391,13 +354,6 @@ export const CustomBackgroundSchema = z
   .or(z.literal(""));
 export type CustomBackground = z.infer<typeof CustomBackgroundSchema>;
 
-export const PlayTimeWarningSchema = z
-  .enum(["off", "1", "3", "5", "10"])
-  .describe(
-    "How many seconds before the end of the test to play a warning sound.",
-  );
-export type PlayTimeWarning = z.infer<typeof PlayTimeWarningSchema>;
-
 export const ConfigSchema = z
   .object({
     // test
@@ -443,12 +399,6 @@ export const ConfigSchema = z
     lazyMode: z.boolean(),
     layout: LayoutSchema,
     codeUnindentOnBackspace: z.boolean(),
-
-    // sound
-    soundVolume: SoundVolumeSchema,
-    playSoundOnClick: PlaySoundOnClickSchema,
-    playSoundOnError: PlaySoundOnErrorSchema,
-    playTimeWarning: PlayTimeWarningSchema,
 
     // caret
     smoothCaret: SmoothCaretSchema,
@@ -525,7 +475,6 @@ export const ConfigGroupNameSchema = z.enum([
   "test",
   "behavior",
   "input",
-  "sound",
   "caret",
   "appearance",
   "theme",

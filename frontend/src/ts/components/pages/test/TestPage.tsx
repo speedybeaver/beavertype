@@ -10,7 +10,6 @@ import {
 } from "solid-js";
 import { debounce } from "throttle-debounce";
 
-import { clearAllSounds, playFartReverb } from "../../../audio";
 import { getConfig } from "../../../config/store";
 import * as MonkeyPower from "../../../elements/monkey-power";
 import { blurInputElement } from "../../../input/input-element";
@@ -316,7 +315,6 @@ export function TestPage(): JSXElement {
         }
         skipBreakdownEvent.dispatch();
       }
-      void clearAllSounds();
       MonkeyPower.reset();
     }
     // fade hides the test synchronously, before the new words paint
@@ -370,18 +368,6 @@ export function TestPage(): JSXElement {
     if (isTestActive()) return;
     Misc.scrollToCenterOrTop(typingTestRef ?? null);
   });
-
-  createEffect(
-    on(
-      isTestFinished,
-      (finished) => {
-        if (finished && getConfig.playSoundOnClick === "16") {
-          void playFartReverb();
-        }
-      },
-      { defer: true },
-    ),
-  );
 
   const isFullWidth = (): boolean =>
     getConfig.maxLineWidth === 0 || getConfig.tapeMode !== "off";

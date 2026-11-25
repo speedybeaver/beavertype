@@ -680,7 +680,7 @@ export function CommandlineModal(): JSXElement {
   };
 
   // theme and font previews follow the active command, and only it: the hover
-  // reads config (eg. sound volume) and focus, which mustn't replay it
+  // reads config (eg. font family) and focus, which mustn't replay it
   createEffect(
     on(activeCommand, (command) => {
       if (isAnimating) return;
