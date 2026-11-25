@@ -1,12 +1,10 @@
 import * as ServerConfiguration from "./ape/server-configuration";
 import { loadFromLocalStorage } from "./config/lifecycle";
-import * as Cookies from "./cookies";
 import * as Psa from "./elements/psa";
 import { startAuth } from "./auth/actions";
 import { firebaseAuthProvider } from "./auth/providers/firebase";
 import { initConnection } from "./states/connection";
 import { setAppReady, setVersion } from "./states/core";
-import { showModal } from "./states/modals";
 import { isDevEnvironment } from "./utils/env";
 import { fetchLatestVersion } from "./utils/version";
 
@@ -25,17 +23,9 @@ export async function boot(): Promise<void> {
   });
 
   const authStarted = startAuth(firebaseAuthProvider);
-  const accepted = Cookies.getAcceptedCookies();
-  if (accepted === null) {
-    showModal("Cookies");
-  }
 
   await configLoaded;
   await authStarted;
-
-  if (accepted !== null) {
-    Cookies.activateWhatsAccepted();
-  }
 
   setAppReady(true);
 

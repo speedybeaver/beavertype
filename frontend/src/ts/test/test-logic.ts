@@ -81,7 +81,6 @@ import * as WordsGenerator from "./words-generator";
 import { isTestPageMounted } from "./test-page-bridge";
 import { canStartTest } from "../states/router";
 import objectHash from "object-hash";
-import { logAnalyticsEvent } from "../integrations/analytics";
 import { Mode } from "@monkeytype/schemas/shared";
 import { CompletedEvent } from "@monkeytype/schemas/results";
 import type { NormalizedLocalResult } from "../collections/results";
@@ -111,12 +110,6 @@ let slowTimerNotificationIds: number[] = [];
 
 export function startTest(now: number): boolean {
   if (!canStartTest()) return false;
-
-  if (isAuthenticated()) {
-    void logAnalyticsEvent("testStarted");
-  } else {
-    void logAnalyticsEvent("testStartedNoLogin");
-  }
 
   Engine.start();
   for (const id of slowTimerNotificationIds) {
@@ -718,24 +711,15 @@ function onResult({
   const uid = getUserId();
   if (uid !== null) {
     // logged in
-    if (dontSave) {
-      void logAnalyticsEvent("testCompletedInvalid");
-    } else {
+    if (!dontSave) {
       resetIncompleteTests();
 
       completedEvent.uid = uid;
 
-      Engine.save(async (isRetrying) => {
-        const outcome = await saveResult(completedEvent, isRetrying);
-        if (outcome.saved && !isRetrying) {
-          void logAnalyticsEvent("testCompleted");
-        }
-        return outcome;
-      });
+      Engine.save(async (isRetrying) => saveResult(completedEvent, isRetrying));
     }
   } else {
     // logged out
-    void logAnalyticsEvent("testCompletedNoLogin");
     if (!dontSave) {
       // if its valid save it for later
       setLastSignedOutResult(completedEvent);

@@ -19,7 +19,6 @@ import {
 } from "../../commandline/types";
 import { getConfig } from "../../config/store";
 import { createInputEventHandler } from "../../elements/input-validation";
-import { logAnalyticsEvent } from "../../integrations/analytics";
 import {
   getCommandlineShowSettings,
   setCommandlineShowSettings,
@@ -454,7 +453,6 @@ export function CommandlineModal(): JSXElement {
       command.exec?.({ input: inputValue() });
     }
 
-    void logAnalyticsEvent("usedCommandLine", { command: command.id });
     hide();
   };
 
@@ -488,7 +486,6 @@ export function CommandlineModal(): JSXElement {
       return;
     }
 
-    void logAnalyticsEvent("usedCommandLine", { command: command.id });
     if (command.opensModal === true) return;
 
     if (isModalOpen(MODAL_ID)) {

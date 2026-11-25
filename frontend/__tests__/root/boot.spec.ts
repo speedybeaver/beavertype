@@ -14,10 +14,6 @@ vi.mock("../../src/ts/auth/actions", () => ({
 vi.mock("../../src/ts/auth/providers/firebase", () => ({
   firebaseAuthProvider: {},
 }));
-vi.mock("../../src/ts/cookies", () => ({
-  getAcceptedCookies: () => null,
-  activateWhatsAccepted: vi.fn(),
-}));
 vi.mock("../../src/ts/states/modals", () => ({ showModal: vi.fn() }));
 vi.mock("../../src/ts/utils/version", () => ({
   fetchLatestVersion: vi.fn(async () => null),
