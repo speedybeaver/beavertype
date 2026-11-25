@@ -86,7 +86,7 @@ describe("app shell routing", () => {
   });
 
   describe("guards", () => {
-    it.each(["/account", "/account-settings", "/friends"])(
+    it.each(["/account", "/account-settings"])(
       "redirects a signed out user from %s to login",
       async (url) => {
         const app = renderApp({ url, auth: "signedOut" });
@@ -113,7 +113,7 @@ describe("app shell routing", () => {
     });
 
     it("sends guarded pages to the test page when auth is unavailable", async () => {
-      const app = renderApp({ url: "/friends", authAvailable: false });
+      const app = renderApp({ url: "/account", authAvailable: false });
       await app.settle();
 
       expect(app.url()).toBe("/");
@@ -171,7 +171,7 @@ describe("app shell routing", () => {
       await app.settle();
       expect(app.shownPage()).toBe("about");
 
-      await app.navigate({ to: "/friends" });
+      await app.navigate({ to: "/account" });
       await app.settle();
 
       expect(app.url()).toBe("/login");
@@ -408,99 +408,9 @@ describe("app shell routing", () => {
 
       expect(app.shownPage()).toBe("account");
     });
-
-    it("keeps the loading page up until the friends are ready", async () => {
-      const app = renderApp({
-        url: "/",
-        auth: "signedIn",
-        friends: "pending",
-        queryData: [[serverConfigurationKey, {}]],
-      });
-      await app.settle();
-
-      // resolves once the navigation finished loading
-      void app.navigate({ to: "/friends" });
-      await app.settle({ waitForRouter: false });
-      expect(app.shownPage()).toBe("loading");
-
-      app.blockingData.loadFriends();
-      await app.settle();
-
-      expect(app.shownPage()).toBe("friends");
-    });
   });
 
-  describe("pending spinner", () => {
-    // friends are downloaded, but their refetch on every visit hangs
-    async function slowFriendsNavigation(): Promise<App> {
-      const app = renderApp({
-        url: "/",
-        auth: "signedIn",
-        friendsRefresh: "pending",
-      });
-      await app.settle();
-      // resolves once the navigation finished loading
-      void app.navigate({ to: "/friends" });
-      return app;
-    }
-
-    it("shows the loading page with a spinner when a navigation takes longer than 500ms", async () => {
-      const app = await slowFriendsNavigation();
-
-      await vi.advanceTimersByTimeAsync(450);
-      expect(app.pagesInDom()).toEqual(["test"]);
-
-      await vi.advanceTimersByTimeAsync(100);
-      await app.settle({ waitForRouter: false });
-      expect(app.shownPage()).toBe("loading");
-      expect(app.loadingIndicator()).toBe("spinner");
-    });
-
-    it("lets the user navigate away while the spinner is shown", async () => {
-      const app = await slowFriendsNavigation();
-      await vi.advanceTimersByTimeAsync(500);
-      await app.settle({ waitForRouter: false });
-      expect(app.loadingIndicator()).toBe("spinner");
-
-      void app.navigate({ to: "/about" });
-      await vi.advanceTimersByTimeAsync(600);
-      await app.settle();
-
-      expect(app.url()).toBe("/about");
-      expect(app.shownPage()).toBe("about");
-    });
-
-    it("keeps the spinner at least 500ms once shown", async () => {
-      const app = await slowFriendsNavigation();
-      await vi.advanceTimersByTimeAsync(500);
-      await app.settle({ waitForRouter: false });
-      expect(app.shownPage()).toBe("loading");
-
-      // the navigation finishes right after the spinner showed
-      app.blockingData.refreshFriends();
-      await vi.advanceTimersByTimeAsync(400);
-      await app.settle({ waitForRouter: false });
-      expect(app.shownPage()).toBe("loading");
-
-      await vi.advanceTimersByTimeAsync(200);
-      await app.settle();
-      expect(app.shownPage()).toBe("friends");
-    });
-
-    it("shows no spinner for a navigation faster than 500ms", async () => {
-      const app = await slowFriendsNavigation();
-      await vi.advanceTimersByTimeAsync(300);
-      expect(app.pagesInDom()).toEqual(["test"]);
-      app.blockingData.refreshFriends();
-      await flush();
-
-      // straight from the test page to friends
-      expect(app.pagesInDom()).toEqual(["friends"]);
-      await vi.advanceTimersByTimeAsync(1000);
-      await app.settle();
-      expect(app.pagesInDom()).toEqual(["friends"]);
-    });
-
+  describe("slow navigations", () => {
     it("shows the loading bar, not the spinner, for a slow loading step", async () => {
       const app = renderApp({ url: "/", auth: "signedIn", results: "pending" });
       await app.settle();
@@ -520,27 +430,6 @@ describe("app shell routing", () => {
       await vi.advanceTimersByTimeAsync(500);
       await app.settle();
       expect(app.shownPage()).toBe("account");
-    });
-
-    it("shows the spinner for a slow navigation after one with a loading step", async () => {
-      const app = renderApp({
-        url: "/account",
-        auth: "signedIn",
-        results: "pending",
-        friendsRefresh: "pending",
-      });
-      await app.settle({ waitForRouter: false });
-      expect(app.loadingIndicator()).toBe("bar");
-      app.blockingData.loadResults();
-      await vi.advanceTimersByTimeAsync(500);
-      await app.settle();
-      expect(app.shownPage()).toBe("account");
-
-      void app.navigate({ to: "/friends" });
-      await vi.advanceTimersByTimeAsync(600);
-      await app.settle({ waitForRouter: false });
-      expect(app.shownPage()).toBe("loading");
-      expect(app.loadingIndicator()).toBe("spinner");
     });
   });
 
@@ -860,35 +749,26 @@ describe("app shell routing", () => {
       expect(getRetryCooldown()).toBe(0);
     });
 
-    it.each(["results", "friends"] as const)(
-      "retries a failing %s download once before showing the error",
-      async (download) => {
-        const app = renderApp({
-          url: "/",
-          auth: "signedIn",
-          [download]: "pending",
-          queryData: [[serverConfigurationKey, {}]],
-        });
-        await app.settle();
-        void app.navigate({
-          to: download === "results" ? "/account" : "/friends",
-        });
-        await app.settle({ waitForRouter: false });
-        const before = app.blockingData.requests(download);
+    it("retries a failing results download once before showing the error", async () => {
+      const app = renderApp({
+        url: "/",
+        auth: "signedIn",
+        results: "pending",
+        queryData: [[serverConfigurationKey, {}]],
+      });
+      await app.settle();
+      void app.navigate({ to: "/account" });
+      await app.settle({ waitForRouter: false });
+      const before = app.blockingData.requests("results");
 
-        if (download === "results") {
-          app.blockingData.failResults(new Error("server is down"));
-        } else {
-          app.blockingData.failFriends(new Error("server is down"));
-        }
-        await app.settle();
+      app.blockingData.failResults(new Error("server is down"));
+      await app.settle();
 
-        expect(app.loadingIndicator()).toBe("error");
-        expect(app.blockingData.requests(download) - before).toBe(1);
-        // only the user data step can be skipped by signing out
-        expect(pageButton(app, "Continue signed out")).toBeUndefined();
-      },
-    );
+      expect(app.loadingIndicator()).toBe("error");
+      expect(app.blockingData.requests("results") - before).toBe(1);
+      // only the user data step can be skipped by signing out
+      expect(pageButton(app, "Continue signed out")).toBeUndefined();
+    });
 
     it("downloads the results again when an earlier download failed", async () => {
       const app = renderApp({ url: "/", auth: "signedIn", results: "pending" });
@@ -929,34 +809,6 @@ describe("app shell routing", () => {
       app.blockingData.loadResults();
       await app.settle();
       expect(app.pagesInDom()).toEqual(["account"]);
-    });
-
-    it("retries a failed friends download", async () => {
-      const app = renderApp({
-        url: "/",
-        auth: "signedIn",
-        friends: "pending",
-        queryData: [[serverConfigurationKey, {}]],
-      });
-      await app.settle();
-      void app.navigate({ to: "/friends" });
-      await app.settle({ waitForRouter: false });
-
-      app.blockingData.failFriends(new Error("server is down"));
-      await app.settle();
-      expect(app.pageElement()?.textContent).toContain(
-        "Failed to load the friends page: server is down",
-      );
-
-      retryButton(app).click();
-      await vi.waitFor(async () => {
-        await app.settle({ waitForRouter: false });
-        expect(app.loadingBar()?.text).toBe("Downloading friends...");
-      });
-
-      app.blockingData.loadFriends();
-      await app.settle();
-      expect(app.pagesInDom()).toEqual(["friends"]);
     });
   });
 
@@ -1168,7 +1020,6 @@ describe("app shell routing", () => {
         mode: "time",
         mode2: "60",
         language: "english",
-        friendsOnly: false,
         previous: false,
       } as const;
       const entries = slowResponse(
@@ -1214,7 +1065,6 @@ describe("app shell routing", () => {
 
     it.each([
       { page: "account", url: "/account", results: "pending" },
-      { page: "friends", url: "/friends", friends: "pending" },
     ] as const)(
       "shows no loading page when hovering a link to $page while its data is missing",
       async ({ url, ...blocking }) => {
@@ -1269,13 +1119,6 @@ describe("app shell routing", () => {
         text: "Downloading results...",
         load: "loadResults",
       },
-      {
-        page: "friends",
-        url: "/friends",
-        friends: "pending",
-        text: "Downloading friends...",
-        load: "loadFriends",
-      },
     ] as const)(
       "keeps the loading page up when opening a hovered $page while its data is missing",
       async ({ page, url, text, load, ...blocking }) => {
@@ -1326,24 +1169,6 @@ describe("app shell routing", () => {
       expect(app.loadingBar()).toEqual({ width: "100%", text: "Done" });
       await app.settle();
       expect(app.shownPage()).toBe("test");
-    });
-
-    it("shows no spinner when hovering a link to a slow page", async () => {
-      // friends are downloaded, but their refetch on every visit hangs
-      const app = renderApp({
-        url: "/",
-        auth: "signedIn",
-        friendsRefresh: "pending",
-      });
-      await app.settle();
-
-      const hovered = app.hover({ to: "/friends" });
-      await vi.advanceTimersByTimeAsync(1000);
-      await hovered;
-      await app.settle({ waitForRouter: false });
-
-      expect(app.pagesInDom()).toEqual(["test"]);
-      expect(app.loadingIndicator()).toBeUndefined();
     });
 
     it("keeps showing the profile when hovering a link to another profile", async () => {

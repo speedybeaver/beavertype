@@ -63,8 +63,6 @@ export const Default = meta.story({
         />
         <div class="text-sub">Show spinner (cycling):</div>
         <SpinnerCycleUser data={data} />
-        <div class="text-sub">Show notification bubble:</div>
-        <User user={{ ...data }} showNotificationBubble={true} />
       </div>
     );
   },
@@ -95,20 +93,6 @@ export const Premium = meta.story({
         badgeId: 6,
         isPremium: true,
       }}
-    />
-  ),
-});
-
-export const Friend = meta.story({
-  render: () => (
-    <User
-      user={{
-        uid: "user123",
-        name: "monkeytyper",
-        discordId: undefined,
-        discordAvatar: undefined,
-      }}
-      isFriend
     />
   ),
 });
@@ -154,7 +138,6 @@ export const FullyLoaded = meta.story({
         badgeId: 1,
         isPremium: true,
       }}
-      isFriend
     />
   ),
 });

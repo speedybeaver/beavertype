@@ -9,11 +9,9 @@ import {
   DefaultTimeModeSchema,
   QuoteLengthSchema,
   DifficultySchema,
-  PersonalBestSchema,
 } from "./shared";
 import { CustomThemeColorsSchema } from "./configs";
 import { doesNotContainDisallowedWords } from "./validation/validation";
-import { ConnectionSchema } from "./connections";
 
 export const ResultFilterPresetNameSchema = slug().max(16);
 
@@ -379,27 +377,3 @@ export type NewPassword = z.infer<typeof NewPasswordSchema>;
 // lenient schema for existing passwords
 export const PasswordSchema = z.string().min(1, "Required");
 export type Password = z.infer<typeof PasswordSchema>;
-
-export const FriendSchema = UserSchema.pick({
-  uid: true,
-  name: true,
-  discordId: true,
-  discordAvatar: true,
-  startedTests: true,
-  completedTests: true,
-  timeTyping: true,
-  xp: true,
-  banned: true,
-  lbOptOut: true,
-})
-  .extend({
-    connectionId: IdSchema.optional(),
-    top15: PersonalBestSchema.optional(),
-    top60: PersonalBestSchema.optional(),
-    badgeId: z.number().int().optional(),
-    isPremium: z.boolean().optional(),
-    streak: UserStreakSchema.pick({ length: true, maxLength: true }).optional(),
-  })
-  .merge(ConnectionSchema.pick({ lastModified: true }).partial());
-
-export type Friend = z.infer<typeof FriendSchema>;

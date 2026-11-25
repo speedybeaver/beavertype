@@ -26,7 +26,6 @@ import {
   UserTagSchema,
   UserEmailSchema,
   UserNameSchema,
-  FriendSchema,
 } from "@monkeytype/schemas/users";
 import {
   Mode2Schema,
@@ -330,9 +329,6 @@ export const GetStreakResponseSchema =
   responseWithNullableData(UserStreakSchema);
 export type GetStreakResponse = z.infer<typeof GetStreakResponseSchema>;
 
-export const GetFriendsResponseSchema = responseWithData(z.array(FriendSchema));
-export type GetFriendsResponse = z.infer<typeof GetFriendsResponseSchema>;
-
 const c = initContract();
 
 export const usersContract = c.router(
@@ -473,7 +469,6 @@ export const usersContract = c.router(
         200: GetPersonalBestsResponseSchema,
       },
       metadata: meta({
-        authenticationOptions: { acceptApeKeys: true },
         rateLimit: "userGet",
       }),
     },
@@ -551,7 +546,6 @@ export const usersContract = c.router(
         200: GetTagsResponseSchema,
       },
       metadata: meta({
-        authenticationOptions: { acceptApeKeys: true },
         rateLimit: "userTagsGet",
       }),
     },
@@ -715,7 +709,6 @@ export const usersContract = c.router(
         200: GetStatsResponseSchema,
       },
       metadata: meta({
-        authenticationOptions: { acceptApeKeys: true },
         rateLimit: "userGet",
       }),
     },
@@ -921,7 +914,6 @@ export const usersContract = c.router(
         200: GetCurrentTestActivityResponseSchema,
       },
       metadata: meta({
-        authenticationOptions: { acceptApeKeys: true },
         rateLimit: "userCurrentTestActivity",
       }),
     },
@@ -934,24 +926,7 @@ export const usersContract = c.router(
         200: GetStreakResponseSchema,
       },
       metadata: meta({
-        authenticationOptions: { acceptApeKeys: true },
         rateLimit: "userStreak",
-      }),
-    },
-    getFriends: {
-      summary: "get friends",
-      description: "get friends list",
-      method: "GET",
-      path: "/friends",
-      responses: {
-        200: GetFriendsResponseSchema,
-      },
-      metadata: meta({
-        rateLimit: "userFriendGet",
-        requireConfiguration: {
-          path: "connections.enabled",
-          invalidMessage: "Connections are not available at this time.",
-        },
       }),
     },
   },

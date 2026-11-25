@@ -1,6 +1,5 @@
 import { JSXElement } from "solid-js";
 
-import { ViewApeKeyModal } from "./account-settings/ViewApeKeyModal";
 import { AlertsModal } from "./alerts/AlertsModal";
 import { CommandlineModal } from "./CommandlineModal";
 import { ContactModal } from "./ContactModal";
@@ -50,7 +49,6 @@ export function Modals(): JSXElement {
       <CookiesModal />
       <AddPresetModal />
       <EditPresetModal />
-      <ViewApeKeyModal />
       <LastSignedOutResultModal />
       <StreakHourOffsetModal />
       <ThirdPartySignUpModal />

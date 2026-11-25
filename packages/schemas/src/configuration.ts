@@ -86,13 +86,6 @@ export const ConfigurationSchema = z.object({
   admin: z.object({
     endpointsEnabled: z.boolean(),
   }),
-  apeKeys: z.object({
-    endpointsEnabled: z.boolean(),
-    acceptKeys: z.boolean(),
-    maxKeysPerUser: z.number().int().nonnegative(),
-    apeKeyBytes: z.number().int().nonnegative(),
-    apeKeySaltRounds: z.number().int().nonnegative(),
-  }),
   rateLimiting: z.object({
     badAuthentication: z.object({
       enabled: z.boolean(),
@@ -121,10 +114,6 @@ export const ConfigurationSchema = z.object({
       expirationTimeInDays: z.number().nonnegative(),
       xpRewardBrackets: z.array(RewardBracketSchema),
     }),
-  }),
-  connections: z.object({
-    enabled: z.boolean(),
-    maxPerUser: z.number().int().nonnegative(),
   }),
 });
 export type Configuration = z.infer<typeof ConfigurationSchema>;

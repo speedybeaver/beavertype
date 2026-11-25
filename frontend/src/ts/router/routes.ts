@@ -9,18 +9,12 @@ import {
   type StaticDataRouteOption,
 } from "@tanstack/solid-router";
 
-import {
-  invalidateConnections,
-  isConnectionsReady,
-  waitForConnectionsReady,
-} from "../collections/connections";
 import { isResultsReady, waitForResultsReady } from "../collections/results";
 import { UserDataLoadError } from "../utils/user-data-load-error";
 import { PageSwitcher } from "../components/core/PageSwitcher";
 import { AboutPage } from "../components/pages/AboutPage";
 import { AccountSettingsPage } from "../components/pages/account-settings/AccountSettingsPage";
 import { AccountPage } from "../components/pages/account/AccountPage";
-import { FriendsPage } from "../components/pages/connections/FriendsPage";
 import { LeaderboardPage } from "../components/pages/leaderboard/LeaderboardPage";
 import { LoginPage } from "../components/pages/login/LoginPage";
 import { createRouterPage } from "../components/core/Page";
@@ -71,7 +65,6 @@ export type PageName =
   | "profileSearch"
   | "404"
   | "accountSettings"
-  | "friends"
   | "leaderboards"
   | "eventLogViewer";
 
@@ -249,7 +242,6 @@ const leaderboards = createRoute({
     language: search.language,
     yesterday: search.yesterday,
     lastWeek: search.lastWeek,
-    friendsOnly: search.friendsOnly,
     page: search.page,
   }),
   beforeLoad: ({ search }) => {
@@ -376,41 +368,6 @@ const profile = createRoute({
   },
 });
 
-const friends = createRoute({
-  getParentRoute: () => userDataRoute,
-  path: "/friends",
-  staticData: {
-    page: "friends",
-    loadingPage: {
-      isNeeded: () => !isConnectionsReady(),
-      keyframes: [
-        { percentage: 50, durationMs: 1500, text: "Downloading friends..." },
-        {
-          percentage: 50,
-          durationMs: 1500,
-          text: "Downloading friend requests...",
-        },
-      ],
-    },
-  },
-  component: createRouterPage(FriendsPage),
-  beforeLoad: ({ context }) => signedInOnly(context.auth),
-  // blocking data
-  loader: async (loader) => {
-    await runRouteLoadingStep(loader, async () => {
-      await Promise.all([
-        loader.context.queryClient.query({
-          ...getServerConfigurationQueryOptions(),
-          staleTime: "static",
-        }),
-        waitForConnectionsReady(),
-      ]);
-    });
-    // refetched on every visit (not on a hover: no global side effects)
-    if (!loader.preload) await invalidateConnections();
-  },
-});
-
 // dev only: the import sits behind import.meta.env.DEV so a production build
 // drops the page (and its chart code) entirely
 const EventLogViewerPage = import.meta.env.DEV
@@ -442,7 +399,6 @@ export const routeTree = root.addChildren([
     accountSettings,
     profileSearch,
     profile,
-    friends,
     eventLogViewer,
   ]),
 ]);

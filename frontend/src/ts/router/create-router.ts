@@ -92,7 +92,7 @@ export function createAppRouter(
   router.history.block({
     enableBeforeUnload: false,
     blockerFn: ({ nextLocation }) => {
-      // a blocking load (user data, results, friends) holds the loading bar
+      // a blocking load (user data, results) holds the loading bar
       // up until "Done": the user waits for it. The slow navigation spinner
       // and the error page don't block
       if (isLoadingBarShown()) {
