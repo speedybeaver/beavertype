@@ -104,7 +104,6 @@ import {
   WordGenError,
 } from "../utils/word-gen-error";
 import { tryCatch } from "@monkeytype/util/trycatch";
-import { captureSentryException } from "../integrations/sentry";
 import { showLoaderBar, hideLoaderBar } from "../states/loader-bar";
 import { canQuickRestart } from "../utils/quick-restart";
 import { ResultDetails, setResultState, setCrownType } from "../states/result";
@@ -413,7 +412,6 @@ async function init(token: number): Promise<"ok" | "failed" | "superseded"> {
   testReinitCount++;
   if (testReinitCount > 3) {
     if (lastInitError) {
-      void captureSentryException(lastInitError);
       setTestInitError(`${lastInitError.name}: ${lastInitError.message}`);
     }
     setTestInitFailed(true);
