@@ -1,4 +1,3 @@
-import { FunboxMetadata } from "@monkeytype/funbox";
 import { Difficulty } from "@monkeytype/schemas/configs";
 import { Language } from "@monkeytype/schemas/languages";
 import { XpBreakdown } from "@monkeytype/schemas/results";
@@ -373,7 +372,7 @@ export async function updateProfile(
 
 // --- Reads ---
 
-/** The user's PB matching these settings, if any and the funboxes allow PBs. */
+/** The user's PB matching these settings, if any. */
 export function getLocalPB<M extends Mode>(
   mode: M,
   mode2: Mode2<M>,
@@ -382,10 +381,7 @@ export function getLocalPB<M extends Mode>(
   language: string,
   difficulty: Difficulty,
   lazyMode: boolean,
-  funboxes: FunboxMetadata[],
 ): PersonalBest | undefined {
-  if (!funboxes.every((f) => f.canGetPb)) return undefined;
-
   const byMode2: Readonly<Record<string, readonly PersonalBest[]>> | undefined =
     getUserData()?.personalBests?.[mode];
   return byMode2?.[mode2]?.find((pb) =>

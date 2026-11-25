@@ -78,12 +78,6 @@ export async function getLayout(layoutName: string): Promise<LayoutObject> {
   return await cachedFetchJson<LayoutObject>(`/layouts/${layoutName}.json`);
 }
 
-// used for polyglot wordset language-specific properties
-export type LanguageProperties = Pick<
-  LanguageObject,
-  "noLazyMode" | "joiningScript" | "rightToLeft" | "additionalAccents"
->;
-
 let currentLanguage: LanguageObject;
 
 const cachedFetchLanguage = memoizeAsync(
@@ -120,15 +114,6 @@ export async function getLanguage(lang: Language): Promise<LanguageObject> {
   return currentLanguage;
 }
 
-export async function checkIfLanguageSupportsZipf(
-  language: Language,
-): Promise<"yes" | "no" | "unknown"> {
-  const lang = await getLanguage(language);
-  if (lang.orderedByFrequency === true) return "yes";
-  if (lang.orderedByFrequency === false) return "no";
-  return "unknown";
-}
-
 /**
  * Fetches the current language object.
  * @param languageName The name of the language.
@@ -150,8 +135,6 @@ export class Section {
     this.words = words;
   }
 }
-
-export type FunboxWordOrder = "normal" | "reverse";
 
 /**
  * Fetches the list of supporters from the server.

@@ -10,7 +10,6 @@ import AddOrRemoveThemeToFavorite from "./lists/add-or-remove-theme-to-favorites
 import TagsCommands from "./lists/tags";
 import CustomThemesListCommands from "./lists/custom-themes-list";
 import PresetsCommands from "./lists/presets";
-import FunboxCommands from "./lists/funbox";
 import ThemesCommands from "./lists/themes";
 
 import { getConfig } from "../config/store";
@@ -98,9 +97,6 @@ export const commands: CommandsSubgroup = {
       "minAcc",
       ...MinBurstCommands,
       "britishEnglish",
-      ...FunboxCommands,
-      "customLayoutfluid",
-      "customPolyglot",
     ),
 
     //input
@@ -328,7 +324,6 @@ export const commands: CommandsSubgroup = {
 const lists: Record<CommandlineListKey, CommandsSubgroup | undefined> = {
   themes: ThemesCommands[0]?.subgroup,
   minBurst: MinBurstCommands[0]?.subgroup,
-  funbox: FunboxCommands[0]?.subgroup,
   tags: TagsCommands[0]?.subgroup,
 };
 

@@ -553,8 +553,6 @@ export type TestControls = {
   setRestarting: (restarting: boolean) => void;
   /** Finished, the result not built yet. */
   setResultPending: (pending: boolean) => void;
-  /** Activates the no quit funbox. */
-  enableNoQuit: () => void;
 };
 
 const testControls: TestControls = {
@@ -570,7 +568,6 @@ const testControls: TestControls = {
     setResultData(null);
     setTestPhase(pending ? "finished" : "idle");
   },
-  enableNoQuit: () => configTesting.replaceConfig({ funbox: ["no_quit"] }),
 };
 
 // stops the browser history listening to window popstate, and the router's

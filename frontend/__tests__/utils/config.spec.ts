@@ -163,15 +163,6 @@ describe("config.ts", () => {
           given: { showLiveAcc: true, timerStyle: "off" },
           expected: { liveAccStyle: "mini" },
         },
-        { given: { funbox: "none" }, expected: { funbox: [] } },
-        {
-          given: { funbox: "58008#read_ahead" },
-          expected: { funbox: ["58008", "read_ahead"] },
-        },
-        {
-          given: { customLayoutfluid: "qwerty#qwertz" },
-          expected: { customLayoutfluid: ["qwerty", "qwertz"] },
-        },
         { given: { indicateTypos: false }, expected: { indicateTypos: "off" } },
         {
           given: { indicateTypos: true },

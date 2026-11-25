@@ -1,4 +1,3 @@
-import { checkCompatibility } from "@monkeytype/funbox";
 import * as ConfigSchemas from "@monkeytype/schemas/configs";
 import { KnownFontName } from "@monkeytype/schemas/fonts";
 import { areUnsortedArraysEqual } from "@monkeytype/util/arrays";
@@ -15,14 +14,9 @@ import { showNoticeNotification } from "../states/notifications";
 import { setRandomTheme } from "../theme/state";
 import { FaObject } from "../types/font-awesome";
 import { Validation } from "../types/validation";
-import { capitalizeFirstLetter } from "../utils/strings";
 import { DeepReadonly } from "../utils/types";
 import { get as getTypingSpeedUnit } from "../utils/typing-speed-units";
 import { getOptions } from "../utils/zod";
-import {
-  canSetFunboxWithConfig,
-  getFunboxUnsupportedReason,
-} from "./funbox-validation";
 import { getConfig } from "./store";
 // type SetBlock = {
 //   [K in keyof ConfigSchemas.Config]?: ConfigSchemas.Config[K][];
@@ -135,8 +129,7 @@ export type ConfigMetadata<K extends keyof ConfigSchemas.Config> = {
 
   /**
    * Is a test restart required after this config change? A function narrows
-   * it to the configs where the setting matters (eg. only while a funbox is
-   * active). Either way the key is a test setting.
+   * it to the configs where the setting matters. Either way the key is a test setting.
    */
   changeRequiresRestart:
     | boolean
@@ -634,87 +627,6 @@ const configMetadataEntries = {
     commandline: {
       subgroup: {
         options: "fromSchema",
-      },
-    },
-  },
-  funbox: {
-    key: "funbox",
-    fa: { icon: "fa-gamepad" },
-    changeRequiresRestart: true,
-    group: "behavior",
-    description:
-      "These are special modes that change the website in some special way (by altering the word generation, behavior of the website or the looks). Give each one of them a try!",
-    isBlocked: ({ value, currentConfig }) => {
-      if (!checkCompatibility(value)) {
-        showNoticeNotification(
-          `${capitalizeFirstLetter(
-            value.join(", "),
-          )} is an invalid combination of funboxes`,
-        );
-        return true;
-      }
-
-      for (const funbox of value) {
-        const unsupportedReason = getFunboxUnsupportedReason(funbox);
-        if (unsupportedReason !== undefined) {
-          showNoticeNotification(unsupportedReason, { durationMs: 5000 });
-          return true;
-        }
-      }
-
-      for (const funbox of value) {
-        const check = canSetFunboxWithConfig(funbox, currentConfig);
-        if (!check.ok) {
-          showNoticeNotification(
-            `"${funbox}" cannot be enabled with the current config`,
-          );
-          return true;
-        }
-      }
-
-      return false;
-    },
-    // hand-built list (funbox): a special non schema command at the top clears funboxes
-    commandline: null,
-  },
-  customLayoutfluid: {
-    key: "customLayoutfluid",
-    fa: { icon: "fa-tint" },
-    displayString: "custom layoutfluid",
-    changeRequiresRestart: (config) => config.funbox.includes("layoutfluid"),
-    group: "behavior",
-    description:
-      "Select which layouts you want the layoutfluid funbox to cycle through.",
-    overrideValue: ({ value }) => {
-      return Array.from(new Set(value));
-    },
-    commandline: {
-      input: {
-        defaultValue: () => {
-          return getConfig.customLayoutfluid.join(" ");
-        },
-        inputValueConvert: (val) =>
-          val.trim().split(" ") as ConfigSchemas.CustomLayoutFluid,
-      },
-    },
-  },
-  customPolyglot: {
-    key: "customPolyglot",
-    fa: { icon: "fa-language" },
-    displayString: "polyglot languages",
-    changeRequiresRestart: true,
-    group: "behavior",
-    description: "Select which languages you want the polyglot funbox to use.",
-    overrideValue: ({ value }) => {
-      return Array.from(new Set(value));
-    },
-    commandline: {
-      input: {
-        defaultValue: () => {
-          return getConfig.customPolyglot.join(" ");
-        },
-        inputValueConvert: (val) =>
-          val.trim().split(" ") as ConfigSchemas.CustomPolyglot,
       },
     },
   },

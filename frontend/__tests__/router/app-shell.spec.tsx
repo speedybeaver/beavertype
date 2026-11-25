@@ -1063,36 +1063,6 @@ describe("app shell routing", () => {
       expect(app.url()).toBe("/");
       expect(app.shownPage()).toBe("test");
     });
-
-    it("blocks navigation during a test with the no quit funbox, with a notice", async () => {
-      __testing.clearNotificationHistory();
-      const app = renderApp({ url: "/" });
-      await app.settle();
-      app.test.enableNoQuit();
-      app.test.start();
-
-      // a blocked navigation never resolves
-      void app.navigate({ to: "/about" });
-      await app.settle();
-
-      expect(app.url()).toBe("/");
-      expect(app.shownPage()).toBe("test");
-      expect(app.test.isRunning()).toBe(true);
-      expect(getNotificationHistory().map((n) => n.message)).toEqual([
-        "No quit funbox is active. Please finish the test.",
-      ]);
-    });
-
-    it("lets a test with the no quit funbox be left once it ended", async () => {
-      const app = renderApp({ url: "/" });
-      await app.settle();
-      app.test.enableNoQuit();
-
-      await app.navigate({ to: "/about" });
-      await app.settle();
-
-      expect(app.shownPage()).toBe("about");
-    });
   });
 
   it("applies url actions on the test page and drops them from the url", async () => {

@@ -9,14 +9,8 @@ import {
 } from "@tanstack/solid-router";
 
 import { isLoadingBarShown } from "../states/loading-page";
-import { showNoticeNotification } from "../states/notifications";
 import { getRoutePage } from "../states/router";
-import {
-  isTestRestarting,
-  isResultPending,
-  isTestActive,
-} from "../test/engine/state";
-import { isFunboxActive } from "../test/funbox/list";
+import { isTestRestarting, isResultPending } from "../test/engine/state";
 import { leaveTestPage } from "../test/test-logic";
 import { finishLoadingBar } from "./loading-bar";
 import { type RouterContext, routeTree } from "./routes";
@@ -110,13 +104,6 @@ export function createAppRouter(
       if (isTestRestarting() || isResultPending()) {
         console.debug(
           `navigation to ${nextLocation.href} blocked, page is busy (testRestarting: ${isTestRestarting()}, resultPending: ${isResultPending()})`,
-        );
-        return true;
-      }
-      if (isTestActive() && isFunboxActive("no_quit")) {
-        showNoticeNotification(
-          "No quit funbox is active. Please finish the test.",
-          { important: true },
         );
         return true;
       }

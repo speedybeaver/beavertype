@@ -23,7 +23,6 @@ import { BarTimerProgress } from "../pages/test/live-stats/BarTimerProgress";
 import { AnimeEngine } from "./AnimeEngine";
 import { CustomBackground } from "./CustomBackground";
 import { Font } from "./Font";
-import { Funbox } from "./Funbox";
 import { NoCssDetails } from "./NoCssDetails";
 import { PreventSpaceScroll } from "./PreventSpaceScroll";
 import { Theme } from "./Theme";
@@ -47,7 +46,6 @@ export function App(): JSXElement {
       <Theme />
       <Font />
       <PreventSpaceScroll />
-      <Funbox />
       <BarTimerProgress />
       <div id="solidmodals">
         <Modals />

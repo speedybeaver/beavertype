@@ -1,6 +1,5 @@
 import * as ConfigSchemas from "@monkeytype/schemas/configs";
 import * as TestLogic from "../test/test-logic";
-import { getRoutePage } from "../states/router";
 import { setFontPreview } from "../states/font";
 
 // side effects of config commands, kept out of config metadata because the
@@ -53,15 +52,6 @@ export const commandlineConfigActions: CommandlineConfigActionsObject = {
   },
   britishEnglish: {
     subgroup: { afterExec: restart },
-  },
-  customPolyglot: {
-    input: {
-      afterExec: () => {
-        if (getRoutePage() === "test") {
-          restart();
-        }
-      },
-    },
   },
   //input
   lazyMode: {

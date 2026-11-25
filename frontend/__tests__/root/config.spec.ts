@@ -12,13 +12,11 @@ import {
   Config as ConfigType,
   CaretStyleSchema,
 } from "@monkeytype/schemas/configs";
-import * as FunboxValidation from "../../src/ts/config/funbox-validation";
 import * as ConfigValidation from "../../src/ts/config/validation";
 import * as ApeConfig from "../../src/ts/ape/config";
 import * as Notifications from "../../src/ts/states/notifications";
 import * as EngineState from "../../src/ts/test/engine/state";
 import { getConfig as getConfigStore } from "../../src/ts/config/store";
-import { unwrap } from "solid-js/store";
 import { createEffect, createRoot } from "solid-js";
 
 const { replaceConfig, getConfig } = __testing;
@@ -31,10 +29,6 @@ describe("Config", () => {
   });
 
   describe("test with mocks", () => {
-    const canSetConfigWithCurrentFunboxesMock = vi.spyOn(
-      FunboxValidation,
-      "canSetConfigWithCurrentFunboxes",
-    );
     const isConfigValueValidMock = vi.spyOn(
       ConfigValidation,
       "isConfigValueValid",
@@ -49,7 +43,6 @@ describe("Config", () => {
     const isTestActiveMock = vi.spyOn(EngineState, "isTestActive");
 
     const mocks = [
-      canSetConfigWithCurrentFunboxesMock,
       isConfigValueValidMock,
       dbSaveConfigMock,
       notificationAddMock,
@@ -63,7 +56,6 @@ describe("Config", () => {
       mocks.forEach((it) => it.mockClear());
 
       isConfigValueValidMock.mockReturnValue(true);
-      canSetConfigWithCurrentFunboxesMock.mockReturnValue(true);
       dbSaveConfigMock.mockResolvedValue();
       isTestActiveMock.mockReturnValue(true);
 
@@ -81,26 +73,6 @@ describe("Config", () => {
       expect(() => {
         Config.setConfig("nonExistentKey" as ConfigKey, true);
       }).toThrow(`Config metadata for key "nonExistentKey" is not defined.`);
-    });
-
-    it("fails if test is active and funbox no_quit", () => {
-      //GIVEN
-      replaceConfig({ funbox: ["no_quit"], numbers: false });
-
-      //WHEN
-      expect(
-        Config.setConfig("numbers", true, {
-          nosave: true,
-        }),
-      ).toBe(false);
-
-      //THEN
-      expect(notificationAddMock).toHaveBeenCalledWith(
-        "No quit funbox is active. Please finish the test.",
-        {
-          important: true,
-        },
-      );
     });
 
     //TODO isBlocked
@@ -158,10 +130,10 @@ describe("Config", () => {
 
     it("should use overrideValue", () => {
       //WHEN
-      Config.setConfig("customLayoutfluid", ["3l", "ABNT2", "3l"]);
+      Config.setConfig("keymapSize", 5);
 
       //THEN
-      expect(getConfig().customLayoutfluid).toEqual(["3l", "ABNT2"]);
+      expect(getConfig().keymapSize).toEqual(3.5);
     });
 
     it("fails if config is invalid", () => {
@@ -175,14 +147,6 @@ describe("Config", () => {
         "banana",
         CaretStyleSchema,
       );
-    });
-
-    it("cannot set if funbox disallows", () => {
-      //GIVEN
-      canSetConfigWithCurrentFunboxesMock.mockReturnValue(false);
-
-      //WHEN / THEN
-      expect(Config.setConfig("numbers", true)).toBe(false);
     });
 
     it("sets overrideConfigs", () => {
@@ -341,22 +305,6 @@ describe("Config", () => {
         expected: Partial<ConfigType>;
       }[] = [
         {
-          // invalid funbox
-          display: "invalid funbox",
-          value: { funbox: ["invalid_funbox"] as any },
-          expected: { funbox: [] },
-        },
-        {
-          display: "mode incompatible with funbox",
-          value: { mode: "quote", funbox: ["58008"] },
-          expected: { funbox: [] },
-        },
-        {
-          display: "invalid combination of funboxes",
-          value: { funbox: ["58008", "gibberish"] },
-          expected: { funbox: [] },
-        },
-        {
           display: "sanitizes config, remove extra keys",
           value: { mode: "zen", unknownKey: true, unknownArray: [1, 2] } as any,
           expected: { mode: "zen" },
@@ -476,21 +424,18 @@ describe("Config", () => {
       });
     });
 
-    it("toggleFunbox", () => {
-      replaceConfig({ funbox: [] });
-
-      expect(Config.toggleFunbox("mirror")).toBe(true);
-
-      expect(unwrap(getConfigStore).funbox).toEqual(["mirror"]);
-    });
-
     it("applyConfig, including keys reset after a failed set", async () => {
-      replaceConfig({ funbox: ["mirror"], mode: "time" });
+      replaceConfig({ mode: "time" });
 
-      await Lifecycle.applyConfig({ mode: "quote", funbox: ["58008"] });
+      // blocked next to tape mode letter: reset to its default
+      await Lifecycle.applyConfig({
+        mode: "quote",
+        tapeMode: "letter",
+        showAllLines: true,
+      });
 
       expect(getConfigStore.mode).toBe("quote");
-      expect(unwrap(getConfigStore).funbox).toEqual([]);
+      expect(getConfigStore.showAllLines).toBe(false);
     });
 
     it("applyConfig keeps auto switch theme next to a theme", async () => {
@@ -502,14 +447,13 @@ describe("Config", () => {
       expect(getConfig().autoSwitchTheme).toBe(true);
     });
 
-    it("setConfig and toggleFunbox don't subscribe the calling effect", () => {
-      replaceConfig({ funbox: [], numbers: false });
+    it("setConfig doesn't subscribe the calling effect", () => {
+      replaceConfig({ numbers: false });
       let runs = 0;
       const dispose = createRoot((dispose) => {
         createEffect(() => {
           runs++;
           Config.setConfig("numbers", true, { nosave: true });
-          Config.toggleFunbox("mirror", true);
         });
         return dispose;
       });
@@ -553,13 +497,13 @@ describe("Config", () => {
       const saveConfigMock = vi
         .spyOn(ApeConfig, "saveConfig")
         .mockResolvedValue();
-      replaceConfig({ funbox: ["mirror"] });
+      replaceConfig({ quoteLength: [0, 1] });
 
       Persistence.saveFullConfigToLocalStorage();
-      Config.setConfig("funbox", [], { nosave: true });
+      Config.setConfig("quoteLength", [2], { nosave: true });
 
       const sent = saveConfigMock.mock.calls[0]?.[0] as Partial<ConfigType>;
-      expect(sent.funbox).toEqual(["mirror"]);
+      expect(sent.quoteLength).toEqual([0, 1]);
       saveConfigMock.mockRestore();
     });
 
@@ -577,11 +521,11 @@ describe("Config", () => {
     });
 
     it("getConfigChanges returns the store's changed values", () => {
-      replaceConfig({ fontSize: 3, funbox: ["mirror"] });
+      replaceConfig({ fontSize: 3, quoteLength: [0, 1] });
 
       const changes = ConfigUtils.getConfigChanges();
 
-      expect(changes).toMatchObject({ fontSize: 3, funbox: ["mirror"] });
+      expect(changes).toMatchObject({ fontSize: 3, quoteLength: [0, 1] });
       // scalars at their default are left out (arrays always count as
       // changed: compared by reference)
       expect(changes).not.toHaveProperty("mode");

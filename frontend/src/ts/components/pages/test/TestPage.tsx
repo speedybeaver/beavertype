@@ -20,13 +20,10 @@ import { listenForModifierKeys } from "../../../states/modifiers";
 import { listenForMonkeyKeys } from "../../../states/monkey";
 import {
   isFocusMode,
-  getLayoutfluidTimerText,
-  isLayoutfluidTimerVisible,
   isTestInitFailed,
   isWordsWrapperHidden,
   resetIncompleteTests,
   setFocusMode,
-  setLayoutfluidTimerVisible,
   setRestartAnimating,
   setWordsInputPosition,
   setTestFocusState,
@@ -47,7 +44,6 @@ import {
   isLongTest,
 } from "../../../test/engine/test-settings";
 import * as TestWords from "../../../test/engine/test-words";
-import * as Funbox from "../../../test/funbox/funbox";
 import {
   leaveTestPage,
   onRestartButtonClick,
@@ -66,11 +62,9 @@ import { LoadingCircle } from "../../common/LoadingCircle";
 import { CapsWarning } from "./CapsWarning";
 import { CompositionDisplay } from "./CompositionDisplay";
 import { focusWordsEvent } from "./focus-words";
-import { FunboxTimer } from "./FunboxTimer";
 import { LiveStatsMini } from "./live-stats/LiveStatsMini";
 import { LiveStatsTextBottom } from "./live-stats/LiveStatsTextBottom";
 import { LiveStatsTextTop } from "./live-stats/LiveStatsTextTop";
-import { MemoryFunboxTimer } from "./MemoryFunboxTimer";
 import { TestModesNotice } from "./modes-notice/TestModesNotice";
 import { Monkey } from "./Monkey";
 import { OutOfFocusWarning } from "./OutOfFocusWarning";
@@ -235,7 +229,6 @@ export function TestPage(): JSXElement {
     ) {
       toggleResultWords(true);
     }
-    void Funbox.clear();
     // fade sets the opacity before the result can paint
     showDisplay("result");
     // the test's input lets go of the focus
@@ -252,7 +245,6 @@ export function TestPage(): JSXElement {
     showDisplay("test");
     setWordsInputPosition((position) => ({ ...position, left: 0 }));
     setFocusMode(false);
-    setLayoutfluidTimerVisible(false);
     if (!isOnline()) showOfflineBanner();
     const zen = getTestSettings().mode === "zen";
     replaceWords(zen ? [{ display: "" }] : TestWords.words.get(), {
@@ -395,12 +387,6 @@ export function TestPage(): JSXElement {
         <div>
           <CapsWarning />
         </div>
-        <MemoryFunboxTimer />
-        <FunboxTimer
-          id="layoutfluidTimer"
-          visible={isLayoutfluidTimerVisible()}
-          text={getLayoutfluidTimerText()}
-        />
         <div>
           <TestModesNotice />
         </div>
