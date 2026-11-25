@@ -12,7 +12,6 @@ import CustomThemesListCommands from "./lists/custom-themes-list";
 import PresetsCommands from "./lists/presets";
 import FunboxCommands from "./lists/funbox";
 import ThemesCommands from "./lists/themes";
-import LoadChallengeCommands from "./lists/load-challenge";
 
 import { getConfig } from "../config/store";
 import { setConfig } from "../config/setters";
@@ -197,7 +196,6 @@ export const commands: CommandsSubgroup = {
     ),
 
     //other
-    ...LoadChallengeCommands,
     ...NavigationCommands,
     {
       id: "importSettingsJSON",
@@ -329,7 +327,6 @@ export const commands: CommandsSubgroup = {
 
 const lists: Record<CommandlineListKey, CommandsSubgroup | undefined> = {
   themes: ThemesCommands[0]?.subgroup,
-  loadChallenge: LoadChallengeCommands[0]?.subgroup,
   minBurst: MinBurstCommands[0]?.subgroup,
   funbox: FunboxCommands[0]?.subgroup,
   tags: TagsCommands[0]?.subgroup,

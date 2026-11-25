@@ -7,7 +7,6 @@ import { getCustomTextIndicator } from "../../../../states/core";
 import { hotkeys } from "../../../../states/hotkeys";
 import {
   isFocusMode,
-  getLoadedChallenge,
   getPaceCaretWpm,
   isPaceRepeat,
   isRepeated,
@@ -39,7 +38,6 @@ export function TestModesNotice() {
       <ResultSaving />
       <QuickRestart />
       <LongText />
-      <LoadedChallenge />
       <ZenMode />
       <Language />
       <Difficulty />
@@ -121,17 +119,6 @@ function LongText() {
       {getCustomTextIndicator()?.name} (
       <Kbd hotkey="Shift+Enter" /> to save progress)
     </Notice>
-  );
-}
-
-function LoadedChallenge() {
-  return (
-    <Notice
-      when={getLoadedChallenge() !== null}
-      icon="fa-award"
-      openCommandline="loadChallenge"
-      text={getLoadedChallenge()?.display}
-    />
   );
 }
 

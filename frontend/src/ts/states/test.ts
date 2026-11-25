@@ -9,7 +9,6 @@ import { z } from "zod";
 import { getConfig } from "../config/store";
 import { createLocalStorageSignal } from "../hooks/createLocalStorageSignal";
 
-import { Challenge } from "@monkeytype/challenges";
 import { FunboxName } from "@monkeytype/schemas/configs";
 import { LayoutObject } from "@monkeytype/schemas/layouts";
 import { CompletedEvent, IncompleteTest } from "@monkeytype/schemas/results";
@@ -28,8 +27,6 @@ import { clearTimeouts } from "../utils/misc";
 // UI state of the test. Engine state (phase, words, active word index, timer,
 // live stats, EventLog) lives in test/engine.
 
-export const [getLoadedChallenge, setLoadedChallenge] =
-  createSignal<Challenge | null>(null);
 // Set by TestPage only, around its fades. The engine's phase is already
 // "restarting" (then "idle") meanwhile.
 /**

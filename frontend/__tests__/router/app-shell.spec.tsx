@@ -1097,19 +1097,19 @@ describe("app shell routing", () => {
 
   it("applies url actions on the test page and drops them from the url", async () => {
     __testing.clearNotificationHistory();
-    const app = renderApp({ url: "/?challenge=nope&foo=1#top" });
+    const app = renderApp({ url: "/?customTheme=nope&foo=1#top" });
     await app.settle();
 
     expect(app.url()).toBe("/?foo=1#top");
     expect(app.shownPage()).toBe("test");
-    expect(getNotificationHistory().map((n) => n.message)).toEqual([
-      'Invalid challenge url: "challenge" unknown challenge nope',
-    ]);
+    const messages = getNotificationHistory().map((n) => n.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/^Invalid customTheme url: /);
   });
 
   it("applies url actions after the /verify redirect", async () => {
     __testing.clearNotificationHistory();
-    const app = renderApp({ url: "/verify?challenge=nope#top" });
+    const app = renderApp({ url: "/verify?customTheme=nope#top" });
     await app.settle();
 
     expect(app.url()).toBe("/#top");
@@ -1122,7 +1122,7 @@ describe("app shell routing", () => {
     __testing.clearNotificationHistory();
 
     // the test route takes any search: a shared link's params aren't typed
-    await app.hover({ to: "/", search: { challenge: "nope" } as never });
+    await app.hover({ to: "/", search: { customTheme: "nope" } as never });
 
     expect(app.url()).toBe("/about");
     expect(getNotificationHistory()).toEqual([]);

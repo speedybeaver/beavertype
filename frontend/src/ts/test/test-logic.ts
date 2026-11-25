@@ -24,7 +24,6 @@ import * as TestTimer from "./engine/test-timer";
 import { saveLocalResult, SaveLocalResultData } from "../collections/results";
 import * as Replay from "../components/pages/test/result/replay";
 import * as TodayTracker from "./today-tracker";
-import * as ChallengeContoller from "../controllers/challenge-controller";
 import { clearQuoteStats } from "../states/quote-rate";
 import {
   getPbEligibility,
@@ -854,11 +853,6 @@ function onResult({
       void logAnalyticsEvent("testCompletedInvalid");
     } else {
       resetIncompleteTests();
-
-      if (!completedEvent.bailedOut) {
-        const challenge = ChallengeContoller.verify(completedEvent);
-        if (challenge !== null) completedEvent.challenge = challenge;
-      }
 
       completedEvent.uid = uid;
 

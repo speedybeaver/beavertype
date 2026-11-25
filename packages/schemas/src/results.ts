@@ -10,9 +10,8 @@ import {
 import { LanguageSchema } from "./languages";
 import { Mode, Mode2, Mode2Schema, ModeSchema } from "./shared";
 import { DifficultySchema, FunboxSchema } from "./configs";
-import { ChallengeNameSchema } from "./challenges";
 
-// 7 days, enough for multi-day challenge runs
+// 7 days
 export const MAX_TEST_DURATION_SECONDS = 7 * 24 * 60 * 60;
 // tests longer than this send "toolong" instead of chart and key data
 export const TOOLONG_MIN_TEST_DURATION_SECONDS = 122;
@@ -142,7 +141,6 @@ export const CompletedEventSchema = ResultBaseSchema.required({
 })
   .extend({
     charTotal: z.number().int().nonnegative(),
-    challenge: ChallengeNameSchema.optional(),
     customText: CompletedEventCustomTextSchema.optional(),
     hash: token().max(100),
     keyDuration: z.array(z.number().nonnegative()).or(z.literal("toolong")),
