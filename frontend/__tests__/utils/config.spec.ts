@@ -59,9 +59,15 @@ describe("config.ts", () => {
         },
         {
           given: {
-            favThemes: ["nord", "invalid", "serika_dark", "invalid2", "8008"],
+            favThemes: [
+              "nord",
+              "invalid",
+              "serika_dark",
+              "invalid2",
+              "dracula",
+            ],
           },
-          expected: { favThemes: ["nord", "serika_dark", "8008"] },
+          expected: { favThemes: ["nord", "serika_dark", "dracula"] },
         },
       ])(`$given`, ({ given, expected }) => {
         const description = `given: ${JSON.stringify(
@@ -170,10 +176,10 @@ describe("config.ts", () => {
         },
         {
           given: {
-            favThemes: ["purpurite", "80s_after_dark", "luna", "pulse"],
+            favThemes: ["purpurite", "nord", "dracula", "serika"],
           },
           expected: {
-            favThemes: ["80s_after_dark", "luna", "pulse"],
+            favThemes: ["nord", "dracula", "serika"],
           },
         },
         {

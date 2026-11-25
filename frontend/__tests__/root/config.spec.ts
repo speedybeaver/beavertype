@@ -257,7 +257,7 @@ describe("Config", () => {
       replaceConfig({ customTheme: true, autoSwitchTheme: true });
 
       //WHEN
-      Config.setConfig("theme", "8008");
+      Config.setConfig("theme", "dracula");
 
       //THEN
       expect(getConfig()).toMatchObject({
@@ -440,7 +440,7 @@ describe("Config", () => {
 
     it("applyConfig keeps auto switch theme next to a theme", async () => {
       await Lifecycle.applyConfig({
-        theme: "8008",
+        theme: "dracula",
         customTheme: true,
         autoSwitchTheme: true,
       });

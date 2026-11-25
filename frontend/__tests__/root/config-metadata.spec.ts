@@ -288,17 +288,17 @@ describe("ConfigMeta", () => {
       ],
       theme: [
         {
-          value: "8008",
+          value: "dracula",
           given: { customTheme: true },
           expected: { customTheme: false },
         },
         {
-          value: "8008",
+          value: "dracula",
           given: { autoSwitchTheme: true },
           expected: { autoSwitchTheme: false },
         },
         {
-          value: "8008",
+          value: "dracula",
           given: { customTheme: true, autoSwitchTheme: true },
           expected: { customTheme: false, autoSwitchTheme: false },
         },
