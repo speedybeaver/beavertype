@@ -23,7 +23,6 @@ import { RegisterCaptchaModal } from "./RegisterCaptchaModal";
 import { ShareTestSettings } from "./ShareTestSettings";
 import { SimpleModal } from "./SimpleModal";
 import { StreakHourOffsetModal } from "./StreakHourOffsetModal";
-import { SupportModal } from "./SupportModal";
 import { TheRestModal } from "./TheRestModal";
 import { ThirdPartySignUpModal } from "./ThirdPartySignUpModal";
 import { UserReportModal } from "./UserReportModal";
@@ -37,7 +36,6 @@ export function Modals(): JSXElement {
       <VersionHistoryModal />
       <ContactModal />
       <RegisterCaptchaModal />
-      <SupportModal />
       <SimpleModal />
       <CustomTextModal />
       <QuoteRateModal />

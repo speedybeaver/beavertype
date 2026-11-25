@@ -10,7 +10,6 @@ import {
 import { showModal } from "../../states/modals";
 import { getTheme } from "../../theme/state";
 import { getNumberWithMagnitude } from "../../utils/numbers";
-import { Advertisement } from "../common/Advertisement";
 import AsyncContent from "../common/AsyncContent";
 import { Button } from "../common/Button";
 import { ChartJs } from "../common/ChartJs";
@@ -232,7 +231,6 @@ export function AboutPage(): JSXElement {
           </dd>
         </dl>
       </section>
-      <Advertisement id="ad-about-1" visible="sellout" />
       <section>
         <H3 fa={{ icon: "fa-chart-area" }} text="results screen" />
         <p>
@@ -252,24 +250,6 @@ export function AboutPage(): JSXElement {
           server, send me an email, a direct message on Twitter or create an
           issue on GitHub.
         </p>
-      </section>
-      <div></div>
-      <section>
-        <H2 fa={{ icon: "fa-life-ring" }} text="support" />
-        <p>
-          Thanks to everyone who has supported this project. It would not be
-          possible without you and your continued support.
-        </p>
-        <div class="mt-4 text-xl">
-          <Button
-            fa={{
-              icon: "fa-donate",
-            }}
-            onClick={() => showModal("Support")}
-            text="support"
-            class="w-full p-8"
-          />
-        </div>
       </section>
       <div></div>
       <section>
@@ -348,7 +328,6 @@ export function AboutPage(): JSXElement {
           themes and more
         </p>
       </section>
-      <Advertisement id="ad-about-2" visible="sellout" />
       <div></div>
       <section>
         <H2

@@ -1,7 +1,6 @@
 import * as ServerConfiguration from "./ape/server-configuration";
 import { loadFromLocalStorage } from "./config/lifecycle";
 import * as Cookies from "./cookies";
-import * as MerchBanner from "./elements/merch-banner";
 import * as Psa from "./elements/psa";
 import { startAuth } from "./auth/actions";
 import { firebaseAuthProvider } from "./auth/providers/firebase";
@@ -37,8 +36,6 @@ export async function boot(): Promise<void> {
   if (accepted !== null) {
     Cookies.activateWhatsAccepted();
   }
-
-  MerchBanner.showIfNotClosedBefore();
 
   setAppReady(true);
 

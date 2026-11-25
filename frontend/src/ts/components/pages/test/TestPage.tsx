@@ -14,7 +14,6 @@ import { clearAllSounds, playFartReverb } from "../../../audio";
 import { getConfig } from "../../../config/store";
 import * as MonkeyPower from "../../../elements/monkey-power";
 import { blurInputElement } from "../../../input/input-element";
-import { destroyResultAds, renderResultAds } from "../../../integrations/ads";
 import { isOnline, showOfflineBanner } from "../../../states/connection";
 import { getGlarsesMode } from "../../../states/glarses-mode";
 import { skipBreakdownEvent } from "../../../states/header";
@@ -186,8 +185,7 @@ export function TestPage(): JSXElement {
   const [getDisplay, setDisplay] = createSignal<"test" | "spinner" | "result">(
     "test",
   );
-  // the ads follow it (isTestFadedOut): set together, before the ad
-  // controller renders the result's ads
+  // isTestFadedOut follows it
   const showDisplay = (display: "test" | "spinner" | "result"): void => {
     setDisplay(display);
     setTestFadedOut(display !== "test");
@@ -243,7 +241,6 @@ export function TestPage(): JSXElement {
     showDisplay("result");
     // the test's input lets go of the focus
     blurInputElement();
-    void renderResultAds();
     // the result is shown: free the test words DOM
     resetWordsRender();
   };
@@ -319,7 +316,6 @@ export function TestPage(): JSXElement {
         }
         skipBreakdownEvent.dispatch();
       }
-      destroyResultAds();
       void clearAllSounds();
       MonkeyPower.reset();
     }
