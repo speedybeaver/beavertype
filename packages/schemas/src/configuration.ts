@@ -61,9 +61,6 @@ export const ConfigurationSchema = z.object({
     profiles: z.object({
       enabled: z.boolean(),
     }),
-    discordIntegration: z.object({
-      enabled: z.boolean(),
-    }),
     xp: z.object({
       enabled: z.boolean(),
       gainMultiplier: z.number(),

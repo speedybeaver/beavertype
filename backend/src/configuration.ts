@@ -24,7 +24,6 @@ export const CONFIGURATION: Configuration = {
   users: {
     signUp: true,
     lastHashesCheck: { enabled: true, maxHashes: 10 },
-    discordIntegration: { enabled: false },
     autoBan: { enabled: false, maxCount: 5, maxHours: 1 },
     profiles: { enabled: false },
     xp: {

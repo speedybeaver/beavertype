@@ -71,8 +71,6 @@ async function fetchUser(): Promise<UserData> {
     banned: userData.banned,
     lbOptOut: userData.lbOptOut,
     verified: userData.verified,
-    discordId: userData.discordId,
-    discordAvatar: userData.discordAvatar,
     needsToChangeName: userData.needsToChangeName,
     typingStats: {
       timeTyping: userData.timeTyping ?? 0,
@@ -191,18 +189,6 @@ export function resetPersonalBests(): void {
   });
 }
 
-export function setDiscordLink(link: {
-  discordId?: string;
-  discordAvatar?: string;
-}): void {
-  userQuery.update((user) => {
-    if (link.discordId !== undefined) user.discordId = link.discordId;
-    if (link.discordAvatar !== undefined) {
-      user.discordAvatar = link.discordAvatar;
-    }
-  });
-}
-
 /**
  * Saves the user's leaderboard rank. With `api`, also sends a changed rank to
  * the server, without rolling back if that fails.
@@ -253,19 +239,6 @@ const updateNameMutation = userMutation({
 
 export async function updateName(name: string): Promise<Result<void>> {
   return runMutation(updateNameMutation, name);
-}
-
-const unlinkDiscordMutation = userMutation({
-  name: "unlinkDiscord",
-  applyFn: (user, _vars: undefined) => {
-    user.discordId = undefined;
-    user.discordAvatar = undefined;
-  },
-  mutationFn: async () => Ape.users.unlinkDiscord(),
-});
-
-export async function unlinkDiscord(): Promise<Result<void>> {
-  return runMutation(unlinkDiscordMutation, undefined);
 }
 
 const setStreakHourOffsetMutation = userMutation({

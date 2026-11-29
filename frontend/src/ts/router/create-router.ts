@@ -47,11 +47,6 @@ export function createAppRouter(
   options: { history?: RouterHistory } = {},
 ) {
   const history = options.history ?? createBrowserHistory();
-  // TODO: remove once links started before the discord oauth redirect moved
-  // from /verify to / are gone (with its firebase.json rewrite)
-  if (history.location.pathname === "/verify") {
-    history.replace(history.location.href.replace(/^\/verify/, "/"));
-  }
 
   const router = createRouter({
     routeTree,

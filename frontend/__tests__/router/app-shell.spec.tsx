@@ -1,17 +1,8 @@
 import type { QueryKey } from "@tanstack/solid-query";
 
 import { createEffect, createSignal } from "solid-js";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  type MockInstance,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import Ape from "../../src/ts/ape";
 import {
   getLeaderboardQueryOptions,
   getRankQueryOptions,
@@ -926,15 +917,6 @@ describe("app shell routing", () => {
     expect(messages[0]).toMatch(/^Invalid customTheme url: /);
   });
 
-  it("applies url actions after the /verify redirect", async () => {
-    __testing.clearNotificationHistory();
-    const app = renderApp({ url: "/verify?customTheme=nope#top" });
-    await app.settle();
-
-    expect(app.url()).toBe("/#top");
-    expect(getNotificationHistory()).toHaveLength(1);
-  });
-
   it("applies no url actions on a hover", async () => {
     const app = renderApp({ url: "/about" });
     await app.settle();
@@ -945,44 +927,6 @@ describe("app shell routing", () => {
 
     expect(app.url()).toBe("/about");
     expect(getNotificationHistory()).toEqual([]);
-  });
-
-  describe("the discord oauth redirect", () => {
-    let linkDiscord: MockInstance<typeof Ape.users.linkDiscord>;
-
-    beforeEach(() => {
-      linkDiscord = vi.spyOn(Ape.users, "linkDiscord").mockResolvedValue({
-        status: 200,
-        body: { message: "linked", data: {} },
-      } as never);
-    });
-    afterEach(() => {
-      linkDiscord.mockRestore();
-    });
-
-    // /verify: links started before the redirect moved to /
-    it.each(["/", "/verify"])(
-      "links discord from %s and drops the hash",
-      async (path) => {
-        const app = renderApp({
-          url: `${path}?foo=1#access_token=a&token_type=b&state=c`,
-        });
-        await app.settle();
-
-        expect(app.url()).toBe("/?foo=1");
-        expect(linkDiscord).toHaveBeenCalledWith({
-          body: { accessToken: "a", tokenType: "b", state: "c" },
-        });
-      },
-    );
-  });
-
-  it("redirects /verify to / keeping search and hash", async () => {
-    const app = renderApp({ url: "/verify?mode=verifyEmail&oobCode=abc#top" });
-    await app.settle();
-
-    expect(app.url()).toBe("/?mode=verifyEmail&oobCode=abc#top");
-    expect(app.shownPage()).toBe("test");
   });
 
   describe("preloading", () => {

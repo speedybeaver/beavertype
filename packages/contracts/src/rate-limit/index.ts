@@ -269,16 +269,6 @@ export const limits = {
     max: 30,
   },
 
-  userDiscordLink: {
-    window: "hour",
-    max: 15,
-  },
-
-  userDiscordUnlink: {
-    window: "hour",
-    max: 15,
-  },
-
   userRequestVerificationEmail: {
     window: 15 * 60 * 1000, //15 minutes
     max: 1,
