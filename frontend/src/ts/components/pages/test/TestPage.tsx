@@ -17,7 +17,6 @@ import { isOnline, showOfflineBanner } from "../../../states/connection";
 import { getGlarsesMode } from "../../../states/glarses-mode";
 import { skipBreakdownEvent } from "../../../states/header";
 import { listenForModifierKeys } from "../../../states/modifiers";
-import { listenForMonkeyKeys } from "../../../states/monkey";
 import {
   isFocusMode,
   isTestInitFailed,
@@ -66,7 +65,6 @@ import { LiveStatsMini } from "./live-stats/LiveStatsMini";
 import { LiveStatsTextBottom } from "./live-stats/LiveStatsTextBottom";
 import { LiveStatsTextTop } from "./live-stats/LiveStatsTextTop";
 import { TestModesNotice } from "./modes-notice/TestModesNotice";
-import { Monkey } from "./Monkey";
 import { OutOfFocusWarning } from "./OutOfFocusWarning";
 import { Premid } from "./Premid";
 import * as Replay from "./result/replay";
@@ -105,7 +103,6 @@ export function TestPage(): JSXElement {
 
     markTestPageMounted(signal);
     listenForModifierKeys(signal);
-    listenForMonkeyKeys(signal);
     // any previously rendered words are gone, start a fresh test
     void restartTest({ noAnim: true });
 
@@ -419,9 +416,6 @@ export function TestPage(): JSXElement {
         </div>
         <div>
           <TestKeymap />
-        </div>
-        <div>
-          <Monkey />
         </div>
 
         <Button

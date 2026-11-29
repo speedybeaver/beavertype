@@ -44,7 +44,6 @@ export const CaretStyleSchema = z.enum([
   "underline",
   "carrot",
   "banana",
-  "monkey",
 ]);
 export type CaretStyle = z.infer<typeof CaretStyleSchema>;
 
@@ -391,7 +390,6 @@ export const ConfigSchema = z
 
     // other (hidden)
     accountChart: AccountChartSchema,
-    monkey: z.boolean(),
     monkeyPowerLevel: MonkeyPowerLevelSchema,
   } satisfies Record<string, ZodSchema>)
   .strict();

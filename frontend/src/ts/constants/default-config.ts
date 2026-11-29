@@ -80,7 +80,6 @@ const obj: Config = {
   strictSpace: false,
   minAcc: "off",
   minAccCustom: 90,
-  monkey: false,
   repeatQuotes: "off",
   resultSaving: true,
   oppositeShiftMode: "off",
