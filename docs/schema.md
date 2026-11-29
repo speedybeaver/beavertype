@@ -44,4 +44,4 @@ Saving a result writes: 1 result row (+1 index), 1 user row, 1 `public_stats` ro
 
 ## R2
 
-Binding `BLOBS` (bucket `beavertype-blobs`) is wired but unused, reserved for keystroke logs.
+Binding `BLOBS` (bucket `beavertype-blobs`) is wired but unused in V1. Reserved for raw keystroke logs (opt-in uploads), one gzipped JSON per test at `logs/{userId}/{yyyy-mm}/{testId}.json.gz`; format in [ARCHITECTURE.md](./ARCHITECTURE.md#raw-keystroke-log-v1-locked). Logs never go in D1: D1 holds results and, later, the derived per-user stats. Deleting a user's logs = deleting the `logs/{userId}/` prefix (not wired yet: account delete doesn't touch R2 since nothing is written there).
