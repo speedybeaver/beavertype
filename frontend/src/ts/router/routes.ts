@@ -30,7 +30,6 @@ import { getUserProfile } from "../queries/profile";
 import {
   getContributorsQueryOptions,
   getSpeedHistogramQueryOptions,
-  getSupportersQueryOptions,
   getTypingStatsQueryOptions,
 } from "../queries/public";
 import { getServerConfigurationQueryOptions } from "../queries/server-configuration";
@@ -281,7 +280,6 @@ const about = createRoute({
   // background data: start the fetches, the page shows its section loaders
   loader: ({ context: { queryClient } }) => {
     void queryClient.query(getContributorsQueryOptions()).catch(noop);
-    void queryClient.query(getSupportersQueryOptions()).catch(noop);
     void queryClient.query(getTypingStatsQueryOptions()).catch(noop);
     void queryClient.query(getSpeedHistogramQueryOptions()).catch(noop);
   },

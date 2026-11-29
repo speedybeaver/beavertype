@@ -125,20 +125,14 @@ function getPlugins({
       injectRegister: null,
       registerType: "autoUpdate",
       manifest: {
-        short_name: "Monkeytype",
-        name: "Monkeytype",
+        short_name: "BeaverType",
+        name: "BeaverType",
         start_url: "/",
         icons: [
           {
-            src: "/images/icons/maskable_icon_x512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "maskable",
-          },
-          {
-            src: "/images/icons/general_icon_x512.png",
-            sizes: "512x512",
-            type: "image/png",
+            src: "/images/favicon/favicon.svg",
+            sizes: "any",
+            type: "image/svg+xml",
             purpose: "any",
           },
         ],
@@ -156,7 +150,7 @@ function getPlugins({
         runtimeCaching: [
           {
             urlPattern: (options) => {
-              const isApi = options.url.hostname === "api.monkeytype.com";
+              const isApi = options.url.hostname === "api.beavertype.com";
               return options.sameOrigin && !isApi;
             },
             handler: "NetworkFirst",

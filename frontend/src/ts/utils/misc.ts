@@ -411,7 +411,7 @@ export function updateTitle(title?: string): void {
   const local = isDevEnvironment() ? "localhost - " : "";
 
   if (title === undefined || title === "") {
-    document.title = `${local}Monkeytype | A minimalistic, customizable typing test`;
+    document.title = `${local}BeaverType | The typing site built to make you faster`;
   } else {
     document.title = local + title;
   }

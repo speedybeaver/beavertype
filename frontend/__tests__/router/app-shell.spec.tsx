@@ -20,7 +20,6 @@ import { getUserProfile } from "../../src/ts/queries/profile";
 import {
   getContributorsQueryOptions,
   getSpeedHistogramQueryOptions,
-  getSupportersQueryOptions,
   getTypingStatsQueryOptions,
 } from "../../src/ts/queries/public";
 import { getServerConfigurationQueryOptions } from "../../src/ts/queries/server-configuration";
@@ -325,7 +324,6 @@ describe("app shell routing", () => {
     it("shows about straight away while its data loads", async () => {
       const responses = [
         getContributorsQueryOptions().queryKey,
-        getSupportersQueryOptions().queryKey,
         getTypingStatsQueryOptions().queryKey,
         getSpeedHistogramQueryOptions().queryKey,
       ].map(slowResponse);
@@ -340,7 +338,6 @@ describe("app shell routing", () => {
 
       expect(app.shownPage()).toBe("about");
       expect(responses.map((response) => response.started())).toEqual([
-        true,
         true,
         true,
         true,
@@ -992,7 +989,6 @@ describe("app shell routing", () => {
     it("starts about's background fetches when hovering a link to it", async () => {
       const responses = [
         getContributorsQueryOptions().queryKey,
-        getSupportersQueryOptions().queryKey,
         getTypingStatsQueryOptions().queryKey,
         getSpeedHistogramQueryOptions().queryKey,
       ].map(slowResponse);
@@ -1007,7 +1003,6 @@ describe("app shell routing", () => {
       expect(app.shownPage()).toBe("settings");
       expect(app.url()).toBe("/settings");
       expect(responses.map((response) => response.started())).toEqual([
-        true,
         true,
         true,
         true,

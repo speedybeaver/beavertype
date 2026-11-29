@@ -166,7 +166,7 @@ function Watermark(): JSXElement {
             </Show>
             <span>{date}</span>
             <span>|</span>
-            <span>monkeytype.com</span>
+            <span>beavertype.com</span>
           </div>
         );
       }}
