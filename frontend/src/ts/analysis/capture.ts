@@ -1,5 +1,6 @@
 import {
   validateRawLogV1_1,
+  type AdaptiveTestMeta,
   type GoalSpec,
   type KeyEventV1_1,
   type LogSettingsV1_1,
@@ -74,6 +75,7 @@ export type CaptureRunMeta = {
   target: string;
   aborted: boolean;
   abortEvent?: KeyboardEvent;
+  adaptive?: AdaptiveTestMeta;
 };
 
 type OpenKeyEntry = {
@@ -110,6 +112,7 @@ type SealingSession = {
   goal: GoalSpec;
   target: string;
   events: KeyEventV1_1[];
+  adaptive?: AdaptiveTestMeta;
   openKeys: Map<string, OpenKeyEntry>;
   timer: ReturnType<typeof setTimeout> | null;
   sealed: boolean;
@@ -283,6 +286,7 @@ export class KeystrokeCaptureController {
   private isSignedIn: () => boolean;
   private readonly onLogSealed?: (log: RawLogV1_1) => void;
   private onLogSaved?: (log: RawLogV1_1) => void;
+  private onLogSavedListeners = new Set<(log: RawLogV1_1) => void>();
 
   private activeRun: ActiveRunBuffer | null = null;
   private preStartModifiers = new Map<string, PreStartModifier>();
@@ -320,6 +324,14 @@ export class KeystrokeCaptureController {
   /** Registers a callback invoked after a sealed log is saved to local storage. */
   setOnLogSaved(listener: ((log: RawLogV1_1) => void) | undefined): void {
     this.onLogSaved = listener;
+  }
+
+  /** Subscribes an additional listener invoked after a sealed log is saved. */
+  addOnLogSavedListener(listener: (log: RawLogV1_1) => void): () => void {
+    this.onLogSavedListeners.add(listener);
+    return () => {
+      this.onLogSavedListeners.delete(listener);
+    };
   }
 
   /** Records when fresh test words became visible for `previewMs`. */
@@ -622,6 +634,7 @@ export class KeystrokeCaptureController {
       goal,
       target: meta.target,
       events: run.events,
+      adaptive: meta.adaptive,
       openKeys: run.openKeys,
       timer: null,
       sealed: false,
@@ -696,6 +709,9 @@ export class KeystrokeCaptureController {
     if (session.abortedAt !== undefined) {
       log.abortedAt = session.abortedAt;
     }
+    if (session.adaptive !== undefined) {
+      log.adaptive = session.adaptive;
+    }
 
     const validated = validateRawLogV1_1(log);
     if (!validated.ok) {
@@ -717,6 +733,9 @@ export class KeystrokeCaptureController {
       .then((saved) => {
         if (saved) {
           this.onLogSaved?.(validated.value);
+          for (const listener of this.onLogSavedListeners) {
+            listener(validated.value);
+          }
         }
         return undefined;
       })

@@ -26,6 +26,7 @@ import {
 import { showLoaderBar, hideLoaderBar } from "../states/loader-bar";
 import { LanguageObject } from "@monkeytype/schemas/languages";
 import { getCurrentQuote, isRepeated, setCurrentQuote } from "../states/test";
+import { adaptiveEngine } from "../analysis/adaptive";
 import * as TestWords from "./engine/test-words";
 
 //pin implementation
@@ -602,6 +603,24 @@ export async function generateWords(
   currentWordset = await withWords(wordList);
   assertCurrent(isCurrent);
 
+  const testSettings = getTestSettings();
+  adaptiveEngine.beginTestRun({
+    mode: testSettings.mode,
+    mode2:
+      testSettings.mode === "time"
+        ? testSettings.time
+        : testSettings.mode === "words"
+          ? testSettings.words
+          : "custom",
+    language: language.name,
+    punctuation: testSettings.punctuation,
+    numbers: testSettings.numbers,
+    layout: getConfig.layout,
+    words: wordList,
+    initialCount: limit,
+    isRepeated: isRepeated(),
+  });
+
   console.debug("Wordset", currentWordset);
 
   if (limit === 0) {
@@ -738,7 +757,20 @@ export async function getNextWord(
     }
   }
 
-  let randomWord = currentWordset.randomWord();
+  const wordset = currentWordset;
+  const useAdaptivePicker =
+    adaptiveEngine.hasActivePicker() &&
+    (getTestSettings().mode === "words" || getTestSettings().mode === "time") &&
+    !isRepeated();
+  const drawBaseWord = (): string => {
+    if (useAdaptivePicker) {
+      const picked = adaptiveEngine.nextWord();
+      if (picked !== null) return picked;
+    }
+    return wordset.randomWord();
+  };
+
+  let randomWord = drawBaseWord();
   const previousWordRaw = previousWord
     ?.replace(/[.?!":\-,]/g, "")
     .toLowerCase();
@@ -805,7 +837,7 @@ export async function getNextWord(
             /[0-9]/i.test(randomWord)))
       ) {
         regenarationCount++;
-        randomWord = currentWordset.randomWord();
+        randomWord = drawBaseWord();
         firstAfterSplit = randomWord.split(" ")[0] as string;
         firstAfterSplitLazy = applyLazyModeToWord(
           firstAfterSplit,

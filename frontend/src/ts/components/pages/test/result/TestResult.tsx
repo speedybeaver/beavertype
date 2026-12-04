@@ -18,6 +18,7 @@ import { UserFlags } from "../../../common/UserFlags";
 import { ResultButtons } from "./ResultButtons";
 import { ResultChart } from "./ResultChart";
 import { ResultMainStats } from "./ResultMainStats";
+import { ResultMilestoneCallout } from "./ResultMilestoneCallout";
 import { ResultReplay } from "./ResultReplay";
 import { ResultSecondaryStats } from "./ResultSecondaryStats";
 import { ResultWordsHistory } from "./ResultWordsHistory";
@@ -90,6 +91,7 @@ export function TestResult(props: {
                 />
               </div>
               <ResultSecondaryStats result={test().completedEvent} />
+              <ResultMilestoneCallout />
               <ResultWordsHistory eventLog={test().eventLog} />
               <ResultReplay />
               <RetrySavingButton />

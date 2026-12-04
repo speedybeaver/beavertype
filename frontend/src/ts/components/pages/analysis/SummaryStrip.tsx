@@ -23,6 +23,11 @@ function formatQuantumHz(quantumMs: number | null): string {
   return `~${hz} Hz`;
 }
 
+function formatMedianMs(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return "—";
+  return `${ms.toFixed(1)} ms`;
+}
+
 export function SummaryStrip(props: SummaryStripProps): JSXElement {
   const totalTests = (): number =>
     props.diagnostics.completedTests + props.diagnostics.abortedTests;
@@ -165,6 +170,23 @@ export function SummaryStrip(props: SummaryStripProps): JSXElement {
         <div class="flex justify-between text-[0.7rem] text-sub">
           <span>intra-word</span>
           <span>word-boundary</span>
+        </div>
+        <div
+          class="flex flex-wrap justify-between gap-x-2 text-[0.65rem] text-sub"
+          data-ui-element="boundaryMedians"
+        >
+          <span>
+            start <span class="font-mono text-text">&#x2423;c</span>{" "}
+            <span class="font-mono text-text">
+              {formatMedianMs(props.diagnostics.wordStartMedianMs)}
+            </span>
+          </span>
+          <span>
+            end <span class="font-mono text-text">c&#x2423;</span>{" "}
+            <span class="font-mono text-text">
+              {formatMedianMs(props.diagnostics.wordEndMedianMs)}
+            </span>
+          </span>
         </div>
       </div>
     </section>
