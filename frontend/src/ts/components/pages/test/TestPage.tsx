@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import { debounce } from "throttle-debounce";
 
+import { adaptiveEngine } from "../../../analysis/adaptive";
 import {
   ensureCaptureWindowListeners,
   keystrokeCapture,
@@ -108,6 +109,16 @@ export function TestPage(): JSXElement {
     markTestPageMounted(signal);
     listenForModifierKeys(signal);
     ensureCaptureWindowListeners();
+    if (adaptiveEngine.isEnabled()) {
+      void adaptiveEngine.refreshDiagnosticsForContext({
+        mode: getConfig.mode,
+        mode2: Misc.getMode2(getConfig, null),
+        language: getConfig.language,
+        punctuation: getConfig.punctuation,
+        numbers: getConfig.numbers,
+        layout: getConfig.layout,
+      });
+    }
     // any previously rendered words are gone, start a fresh test
     void restartTest({ noAnim: true });
 

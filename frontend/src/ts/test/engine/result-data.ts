@@ -26,6 +26,7 @@ import {
 import { EventLog } from "./events/types";
 import { getTestEnd, type TestEnd } from "./state";
 import { getTestSettings } from "./test-settings";
+import { adaptiveEngine } from "../../analysis/adaptive";
 
 /**
  * The first check a finished test failed, else "ok". Only "ok" is saved.
@@ -228,6 +229,13 @@ function buildCompletedEvent(eventLog: EventLog): CompletedResult {
 
   if (completedEvent.mode !== "custom") delete completedEvent.customText;
   if (completedEvent.mode !== "quote") delete completedEvent.quoteLength;
+
+  const adaptiveKind = isRepeated()
+    ? undefined
+    : adaptiveEngine.getActiveAdaptiveKind();
+  if (adaptiveKind !== undefined) {
+    completedEvent.adaptiveKind = adaptiveKind;
+  }
 
   return completedEvent;
 }

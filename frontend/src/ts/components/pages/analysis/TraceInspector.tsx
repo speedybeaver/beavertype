@@ -242,6 +242,22 @@ export function TraceInspector(props: TraceInspectorProps): JSXElement {
                               saved
                             </span>
                           </Show>
+                          <Show when={log.adaptive}>
+                            {(adaptive) => (
+                              <span
+                                class={cn(
+                                  "ml-1 rounded px-1.5 py-0.5 font-mono text-[0.65rem]",
+                                  adaptive().kind === "adaptive"
+                                    ? "bg-main/15 text-main"
+                                    : "bg-sub-alt text-sub",
+                                )}
+                              >
+                                {adaptive().kind === "adaptive"
+                                  ? `adaptive p=${adaptive().p.toFixed(2)}`
+                                  : "probe"}
+                              </span>
+                            )}
+                          </Show>
                         </td>
                         <td class="px-3 py-2 whitespace-nowrap text-text">
                           {formatGoalModeShort(log.goal.mode, log.goal.mode2)}{" "}
@@ -341,6 +357,18 @@ export function TraceInspector(props: TraceInspectorProps): JSXElement {
                       <span class="font-mono text-sub">
                         resultId: {log().resultId}
                       </span>
+                    </Show>
+                    <Show when={log().adaptive}>
+                      {(adaptive) => (
+                        <span class="rounded bg-sub-alt px-1.5 py-0.5 font-mono text-[0.65rem] text-main">
+                          {adaptive().kind} · p={adaptive().p.toFixed(2)} ·{" "}
+                          {adaptive().policyVersion}
+                          {adaptive().targets !== undefined &&
+                          (adaptive().targets?.length ?? 0) > 0
+                            ? ` · [${adaptive().targets?.join(", ")}]`
+                            : ""}
+                        </span>
+                      )}
                     </Show>
                   </div>
                   <div class="flex flex-wrap gap-x-4 gap-y-1 text-sub">
