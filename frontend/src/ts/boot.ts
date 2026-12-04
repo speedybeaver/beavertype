@@ -1,4 +1,5 @@
 import * as ServerConfiguration from "./ape/server-configuration";
+import { initAdaptiveEngine } from "./analysis/adaptive";
 import { initCloudSync } from "./analysis/sync";
 import { loadFromLocalStorage } from "./config/lifecycle";
 import * as Psa from "./elements/psa";
@@ -17,6 +18,7 @@ export async function boot(): Promise<void> {
   initConnection();
   Psa.init();
   initCloudSync();
+  initAdaptiveEngine();
 
   const configLoaded = loadFromLocalStorage();
   void fetchLatestVersion().then((data) => {

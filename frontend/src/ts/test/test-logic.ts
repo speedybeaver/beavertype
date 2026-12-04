@@ -110,6 +110,7 @@ import {
   keystrokeCapture,
   type CaptureRunMeta,
 } from "../analysis/capture";
+import { adaptiveEngine } from "../analysis/adaptive";
 
 let slowTimerNotificationIds: number[] = [];
 let lastFinishedLogId: string | null = null;
@@ -157,6 +158,7 @@ function buildCaptureMeta(
     }),
     aborted,
     abortEvent,
+    adaptive: isRepeated() ? undefined : adaptiveEngine.getActiveAdaptiveMeta(),
   };
 }
 
@@ -219,9 +221,11 @@ export function stop(): void {
   if (isTestRestarting() || isResultPending()) return;
 
   if (isTestActive()) {
-    keystrokeCapture.finishRun(buildCaptureMeta(true));
+    const abortedLogId = keystrokeCapture.finishRun(buildCaptureMeta(true));
+    adaptiveEngine.recordAborted(abortedLogId);
     recordIncompleteTest();
   }
+  adaptiveEngine.clearActiveMilestone();
   resetTestState();
 }
 
@@ -321,7 +325,10 @@ function requestRestart(options: RestartRequestOptions): void {
       withSameWordset = true;
     }
 
-    keystrokeCapture.finishRun(buildCaptureMeta(true, options.event));
+    const abortedLogId = keystrokeCapture.finishRun(
+      buildCaptureMeta(true, options.event),
+    );
+    adaptiveEngine.recordAborted(abortedLogId);
     recordIncompleteTest();
   }
 
@@ -362,6 +369,7 @@ function requestRestart(options: RestartRequestOptions): void {
     PractiseWords.resetBefore();
   }
 
+  adaptiveEngine.clearActiveMilestone();
   resetTestState();
 
   void prepareRestart(
@@ -644,6 +652,11 @@ export function finish(end: TestEnd = { type: "completed" }): void {
   if (!isTestActive()) return;
   const aborted = end.type === "failed";
   lastFinishedLogId = keystrokeCapture.finishRun(buildCaptureMeta(aborted));
+  if (aborted) {
+    adaptiveEngine.recordAborted(lastFinishedLogId);
+  } else {
+    adaptiveEngine.recordCompleted(lastFinishedLogId);
+  }
   // a repeated quote counts
   if (isRepeated() && getTestSettings().mode === "quote") {
     setIsRepeated(false);

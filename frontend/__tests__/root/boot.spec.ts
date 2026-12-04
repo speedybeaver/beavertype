@@ -21,11 +21,15 @@ vi.mock("../../src/ts/utils/version", () => ({
 vi.mock("../../src/ts/elements/psa", () => ({ init: vi.fn() }));
 vi.mock("../../src/ts/states/connection", () => ({ initConnection: vi.fn() }));
 vi.mock("../../src/ts/analysis/sync", () => ({ initCloudSync: vi.fn() }));
+vi.mock("../../src/ts/analysis/adaptive", () => ({
+  initAdaptiveEngine: vi.fn(),
+}));
 vi.mock("../../src/ts/ape/server-configuration", () => ({
   sync: vi.fn(async () => undefined),
 }));
 vi.mock("../../src/ts/utils/env", () => ({ isDevEnvironment: () => false }));
 
+import { initAdaptiveEngine } from "../../src/ts/analysis/adaptive";
 import { initCloudSync } from "../../src/ts/analysis/sync";
 import * as ServerConfiguration from "../../src/ts/ape/server-configuration";
 import { boot } from "../../src/ts/boot";
@@ -43,6 +47,7 @@ describe("boot", () => {
     expect(initConnection).toHaveBeenCalledOnce();
     expect(Psa.init).toHaveBeenCalledOnce();
     expect(initCloudSync).toHaveBeenCalledOnce();
+    expect(initAdaptiveEngine).toHaveBeenCalledOnce();
     expect(loadFromLocalStorage).toHaveBeenCalledOnce();
     expect(startAuth).toHaveBeenCalledOnce();
 
