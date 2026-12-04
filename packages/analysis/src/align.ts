@@ -6,6 +6,7 @@ import type {
   KeystrokeKind,
   Platform,
   RawLogV1_1,
+  TransposeCause,
 } from "./types";
 import { estimatePollingQuantum, median, round1 } from "./math";
 
@@ -17,6 +18,7 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set([
   "Control",
   "Meta",
   "AltGraph",
+  "CapsLock",
 ]);
 
 const MODIFIER_CODES: ReadonlySet<string> = new Set([
@@ -28,6 +30,7 @@ const MODIFIER_CODES: ReadonlySet<string> = new Set([
   "ControlRight",
   "MetaLeft",
   "MetaRight",
+  "CapsLock",
 ]);
 
 type ActiveModifier = {
@@ -52,6 +55,19 @@ type ActiveRecovery = {
   triggerTime: number;
   triggerTargetPos: number;
   triggerTransition: string | null;
+};
+
+type PendingTranspose = {
+  targetPos: number;
+  firstTraceIndex: number;
+  prevT: number | null;
+  mode: "intra" | "word_end_space" | "space_word_start";
+};
+
+type CompletedTranspose = {
+  firstTraceIndex: number;
+  secondTraceIndex: number;
+  prevT: number | null;
 };
 
 function isModifierEvent(event: KeyEventV1_1): boolean {
@@ -200,7 +216,16 @@ function computeDeletedEventIndices(
     }
 
     if (isPrintableChar(event)) {
-      stack.push({ eventIndex: i, isSpace: event.key === " " });
+      const isSpace = event.key === " ";
+      // Monkeytype Space at char 0 (empty buffer or right after space) is a no-op
+      // and never enters the edit buffer.
+      if (
+        isSpace &&
+        (stack.length === 0 || stack[stack.length - 1]?.isSpace === true)
+      ) {
+        continue;
+      }
+      stack.push({ eventIndex: i, isSpace });
     }
   }
 
@@ -338,6 +363,36 @@ function resolveIntraWordMismatch(
   return { error: "sub", charDelta: 1, pendingTransposeTargetPos: null };
 }
 
+function classifyTransposeCause(
+  firstT: number,
+  secondT: number,
+  prevT: number | null,
+  baselineIkiMs: number | null,
+): TransposeCause {
+  if (prevT === null || baselineIkiMs === null || baselineIkiMs <= 0) {
+    return "ambiguous";
+  }
+  const leadRatio = (firstT - prevT) / baselineIkiMs;
+  const lagRatio = (secondT - prevT) / baselineIkiMs;
+  // Normal schedule: 'a' at 1*M, 'b' at 2*M.
+  // Compare how late 'a' arrived vs how early 'b' fired.
+  const delayOfA = lagRatio - 1;
+  const earlinessOfB = 2 - leadRatio;
+  if (Math.abs(delayOfA - earlinessOfB) < 0.15) {
+    return "ambiguous";
+  }
+  return delayOfA > earlinessOfB ? "a_late" : "b_early";
+}
+
+function matchesPendingTranspose(
+  pending: PendingTranspose | null,
+  currentPos: number | null,
+): pending is PendingTranspose {
+  return (
+    pending !== null && currentPos !== null && pending.targetPos === currentPos
+  );
+}
+
 /**
  * Deterministically aligns a RawLogV1_1 event stream against log.target.
  *
@@ -379,7 +434,8 @@ export function align(log: RawLogV1_1): AlignedLog {
     kind: KeystrokeKind;
   } | null = null;
   let activeRecovery: ActiveRecovery | null = null;
-  let pendingTransposeTargetPos: number | null = null;
+  let pendingTranspose: PendingTranspose | null = null;
+  const completedTranspositions: CompletedTranspose[] = [];
   let lastWasEdit = false;
 
   let typedChars = 0;
@@ -389,6 +445,7 @@ export function align(log: RawLogV1_1): AlignedLog {
   let rolloverCount = 0;
   let rolloverEligibleCount = 0;
   const positiveCharIkis: number[] = [];
+  const cleanPositiveCharIkis: number[] = [];
   const allPositiveIkis: number[] = [];
 
   for (let i = 0; i < events.length; i += 1) {
@@ -420,6 +477,10 @@ export function align(log: RawLogV1_1): AlignedLog {
         transition: null,
         isWordBoundary: false,
         error: null,
+        omittedChar: null,
+        bridgeIkiMs: null,
+        intraSwapIkiMs: null,
+        transposeCause: null,
         errRecoveryMs: null,
         isRecovery: false,
         wasDeleted: false,
@@ -490,7 +551,7 @@ export function align(log: RawLogV1_1): AlignedLog {
         );
       }
 
-      pendingTransposeTargetPos = null;
+      pendingTranspose = null;
       lastWasEdit = true;
 
       trace.push({
@@ -510,6 +571,10 @@ export function align(log: RawLogV1_1): AlignedLog {
         transition: null,
         isWordBoundary: false,
         error: null,
+        omittedChar: null,
+        bridgeIkiMs: null,
+        intraSwapIkiMs: null,
+        transposeCause: null,
         errRecoveryMs: null,
         isRecovery: true,
         wasDeleted: false,
@@ -538,11 +603,14 @@ export function align(log: RawLogV1_1): AlignedLog {
         transition: null,
         isWordBoundary: false,
         error: null,
+        omittedChar: null,
+        bridgeIkiMs: null,
+        intraSwapIkiMs: null,
+        transposeCause: null,
         errRecoveryMs: null,
         isRecovery: false,
         wasDeleted: false,
       });
-      prevNonMod = { t: event.t, d: event.d, code: event.code, kind: "other" };
       continue;
     }
 
@@ -561,22 +629,45 @@ export function align(log: RawLogV1_1): AlignedLog {
     let expected: string | null = null;
     let error: ErrorKind | null = null;
     let pushToBuffer = true;
+    let isNoOpSpace = false;
 
-    if (currentWord === undefined) {
+    const currentPos = computeTargetPos(wordStarts, wordIdx, charIdx);
+
+    if (
+      !stopOnLetter &&
+      matchesPendingTranspose(pendingTranspose, currentPos)
+    ) {
+      // Complete second half of an adjacent transposition (intra-word or word-boundary).
+      targetPos = currentPos;
+      if (pendingTranspose.mode === "word_end_space") {
+        expected = " ";
+        wordIdx += 1;
+        charIdx = 0;
+      } else {
+        expected = currentWord?.[charIdx] ?? null;
+        charIdx += 1;
+      }
+      error = "transpose";
+      completedTranspositions.push({
+        firstTraceIndex: pendingTranspose.firstTraceIndex,
+        secondTraceIndex: i,
+        prevT: pendingTranspose.prevT,
+      });
+      pendingTranspose = null;
+    } else if (currentWord === undefined) {
       // Past end of target text.
       error = "extra";
       targetPos = null;
       expected = null;
     } else if (stopOnLetter) {
       // Stop-on-error letter mode: cursor advances only when key matches expected.
-      const expPos = computeTargetPos(wordStarts, wordIdx, charIdx);
       const expChar =
         charIdx < currentWord.length
           ? (currentWord[charIdx] ?? null)
           : wordIdx + 1 < targetWords.length
             ? " "
             : null;
-      targetPos = expPos;
+      targetPos = currentPos;
       expected = expChar;
 
       if (expChar !== null && event.key === expChar) {
@@ -592,31 +683,43 @@ export function align(log: RawLogV1_1): AlignedLog {
         pushToBuffer = false;
       }
     } else if (isSpace) {
-      if (wordIdx + 1 < targetWords.length) {
-        if (charIdx === currentWord.length) {
-          // Exact inter-word space.
+      if (charIdx === 0) {
+        // Monkeytype Space rule: Space at char 0 of a word is a no-op.
+        isNoOpSpace = true;
+        pushToBuffer = false;
+        targetPos = null;
+        expected = null;
+        error = null;
+      } else if (wordIdx + 1 < targetWords.length) {
+        const nextRawChar = findNextCharEvent(events, i, deletedIndices, false);
+        const isWordEndSwap =
+          charIdx === currentWord.length - 1 &&
+          nextRawChar?.event.key === currentWord[charIdx];
+
+        if (isWordEndSwap) {
+          // Swapped last letter of word and trailing space (e.g., "th e" for "the ").
+          targetPos = currentPos;
+          expected = currentWord[charIdx] ?? null;
+          error = "transpose";
+          pendingTranspose = {
+            targetPos: currentPos !== null ? currentPos + 1 : -1,
+            firstTraceIndex: i,
+            prevT: prevNonMod?.t ?? null,
+            mode: "word_end_space",
+          };
+          charIdx += 1;
+        } else if (charIdx >= currentWord.length) {
+          // Exact inter-word space (or space finishing word after extra chars).
           targetPos = computeTargetPos(wordStarts, wordIdx, currentWord.length);
           expected = " ";
           error = null;
-          wordIdx += 1;
-          charIdx = 0;
-        } else if (charIdx === 0) {
-          // Space pressed at very start of word (extra space).
-          targetPos = computeTargetPos(wordStarts, wordIdx, 0);
-          expected = currentWord[0] ?? null;
-          error = "extra";
-        } else if (charIdx < currentWord.length) {
-          // Premature space skipping remaining chars of current word.
-          targetPos = computeTargetPos(wordStarts, wordIdx, charIdx);
-          expected = currentWord[charIdx] ?? null;
-          error = "skip";
           wordIdx += 1;
           charIdx = 0;
         } else {
-          // Space after extra chars finishes the word cleanly.
-          targetPos = computeTargetPos(wordStarts, wordIdx, currentWord.length);
-          expected = " ";
-          error = null;
+          // Monkeytype mid-word Space: jumps to next word, omitting remaining chars.
+          targetPos = currentPos;
+          expected = currentWord[charIdx] ?? null;
+          error = "skip";
           wordIdx += 1;
           charIdx = 0;
         }
@@ -630,17 +733,10 @@ export function align(log: RawLogV1_1): AlignedLog {
     } else if (charIdx < currentWord.length) {
       // Non-space character inside current word.
       const expChar = currentWord[charIdx] ?? null;
-      targetPos = computeTargetPos(wordStarts, wordIdx, charIdx);
+      targetPos = currentPos;
       expected = expChar;
 
-      if (
-        pendingTransposeTargetPos !== null &&
-        targetPos === pendingTransposeTargetPos
-      ) {
-        error = "transpose";
-        pendingTransposeTargetPos = null;
-        charIdx += 1;
-      } else if (event.key === expChar) {
+      if (event.key === expChar) {
         error = null;
         charIdx += 1;
       } else {
@@ -656,40 +752,74 @@ export function align(log: RawLogV1_1): AlignedLog {
         );
         error = res.error;
         charIdx += res.charDelta;
-        pendingTransposeTargetPos = res.pendingTransposeTargetPos;
+        if (res.pendingTransposeTargetPos !== null) {
+          pendingTranspose = {
+            targetPos: res.pendingTransposeTargetPos,
+            firstTraceIndex: i,
+            prevT: prevNonMod?.t ?? null,
+            mode: "intra",
+          };
+        }
       }
     } else {
       // Non-space character past end of current word where space was expected.
       const nextWord = targetWords[wordIdx + 1];
-      const isCurrentDeleted = deletedIndices.has(i);
-      const nextSurviving = !isCurrentDeleted
-        ? findNextCharEvent(events, i, deletedIndices, true)
-        : null;
-
-      const confirmsSkippedSpace =
-        !isCurrentDeleted &&
+      const nextRawChar = findNextCharEvent(events, i, deletedIndices, false);
+      const isSpaceWordStartSwap =
         charIdx === currentWord.length &&
         nextWord !== undefined &&
         event.key === nextWord[0] &&
-        (nextWord.length === 1
-          ? nextSurviving === null || nextSurviving.event.key === " "
-          : nextSurviving?.event.key === nextWord[1]);
+        nextRawChar?.event.key === " ";
 
-      if (confirmsSkippedSpace) {
-        targetPos = computeTargetPos(wordStarts, wordIdx, currentWord.length);
+      if (isSpaceWordStartSwap) {
+        // Swapped inter-word space and first char of next word (e.g., "thee nd" for "the end").
+        const spacePos = computeTargetPos(
+          wordStarts,
+          wordIdx,
+          currentWord.length,
+        );
+        targetPos = spacePos;
         expected = " ";
-        error = "skipped_space";
+        error = "transpose";
+        pendingTranspose = {
+          targetPos: spacePos !== null ? spacePos + 1 : -1,
+          firstTraceIndex: i,
+          prevT: prevNonMod?.t ?? null,
+          mode: "space_word_start",
+        };
         wordIdx += 1;
-        charIdx = 1;
+        charIdx = 0;
       } else {
-        const isFirstExtra =
-          charIdx === currentWord.length && wordIdx + 1 < targetWords.length;
-        targetPos = isFirstExtra
-          ? computeTargetPos(wordStarts, wordIdx, currentWord.length)
+        const isCurrentDeleted = deletedIndices.has(i);
+        const nextSurviving = !isCurrentDeleted
+          ? findNextCharEvent(events, i, deletedIndices, true)
           : null;
-        expected = isFirstExtra ? " " : null;
-        error = "extra";
-        charIdx += 1;
+
+        const confirmsSkippedSpace =
+          !isCurrentDeleted &&
+          charIdx === currentWord.length &&
+          nextWord !== undefined &&
+          event.key === nextWord[0] &&
+          (nextWord.length === 1
+            ? nextSurviving === null || nextSurviving.event.key === " "
+            : nextSurviving?.event.key === nextWord[1]);
+
+        if (confirmsSkippedSpace) {
+          targetPos = computeTargetPos(wordStarts, wordIdx, currentWord.length);
+          expected = " ";
+          error = "skipped_space";
+          wordIdx += 1;
+          charIdx = 1;
+        } else {
+          const isFirstExtra =
+            charIdx === currentWord.length && wordIdx + 1 < targetWords.length;
+          targetPos = isFirstExtra
+            ? computeTargetPos(wordStarts, wordIdx, currentWord.length)
+            : null;
+          expected = isFirstExtra ? " " : null;
+          error = "extra";
+          charIdx += 1;
+        }
       }
     }
 
@@ -699,9 +829,13 @@ export function align(log: RawLogV1_1): AlignedLog {
       expected,
     );
 
+    const isOmission = error === "skip" || error === "skipped_space";
+    const omittedChar = isOmission ? expected : null;
+    const bridgeIkiMs = isOmission ? ikiMs : null;
+
     // Recovery state accounting.
     let isRecovery = false;
-    if (activeRecovery !== null) {
+    if (activeRecovery !== null && !isNoOpSpace) {
       if (
         error === null &&
         targetPos !== null &&
@@ -720,7 +854,7 @@ export function align(log: RawLogV1_1): AlignedLog {
         // Still retyping up to or struggling at the errored position.
         isRecovery = true;
       }
-    } else if (lastWasEdit) {
+    } else if (lastWasEdit && !isNoOpSpace) {
       // Immediately follows a false-alarm Backspace/word-delete: don't pollute clean IKI.
       isRecovery = true;
     }
@@ -739,10 +873,13 @@ export function align(log: RawLogV1_1): AlignedLog {
       errorCount += 1;
     }
 
-    if (!isRecovery && ikiMs !== null && ikiMs > 0) {
+    if (!isNoOpSpace && !isRecovery && ikiMs !== null && ikiMs > 0) {
       positiveCharIkis.push(ikiMs);
+      if (error === null) {
+        cleanPositiveCharIkis.push(ikiMs);
+      }
     }
-    if (!isRecovery && overlapMs !== null) {
+    if (!isNoOpSpace && !isRecovery && overlapMs !== null) {
       rolloverEligibleCount += 1;
       if (overlapMs > 0) {
         rolloverCount += 1;
@@ -766,6 +903,10 @@ export function align(log: RawLogV1_1): AlignedLog {
       transition,
       isWordBoundary,
       error,
+      omittedChar,
+      bridgeIkiMs,
+      intraSwapIkiMs: null,
+      transposeCause: null,
       errRecoveryMs: null,
       isRecovery,
       wasDeleted: false,
@@ -786,13 +927,42 @@ export function align(log: RawLogV1_1): AlignedLog {
       });
     }
 
-    lastWasEdit = false;
-    prevNonMod = { t: event.t, d: event.d, code: event.code, kind: "char" };
+    if (!isNoOpSpace) {
+      lastWasEdit = false;
+      prevNonMod = { t: event.t, d: event.d, code: event.code, kind: "char" };
+    }
+  }
+
+  // Post-pass: annotate completed adjacent transpositions with intraSwapIkiMs & transposeCause.
+  const medianIkiMs = median(positiveCharIkis);
+  const cleanBaselineIkiMs = median(cleanPositiveCharIkis) ?? medianIkiMs;
+  for (const pair of completedTranspositions) {
+    const first = trace[pair.firstTraceIndex];
+    const second = trace[pair.secondTraceIndex];
+    if (first === undefined || second === undefined) {
+      continue;
+    }
+    const intraSwapIkiMs = round1(second.t - first.t);
+    const cause = classifyTransposeCause(
+      first.t,
+      second.t,
+      pair.prevT,
+      cleanBaselineIkiMs,
+    );
+    first.intraSwapIkiMs = intraSwapIkiMs;
+    first.transposeCause = cause;
+    second.intraSwapIkiMs = intraSwapIkiMs;
+    second.transposeCause = cause;
   }
 
   let correctChars = 0;
   for (const item of trace) {
-    if (item.kind === "char" && item.error === null && !item.wasDeleted) {
+    if (
+      item.kind === "char" &&
+      item.targetPos !== null &&
+      item.error === null &&
+      !item.wasDeleted
+    ) {
       correctChars += 1;
     }
   }
@@ -820,7 +990,7 @@ export function align(log: RawLogV1_1): AlignedLog {
       backspaceCount,
       wordDeleteCount,
       activeDurationMs,
-      medianIkiMs: median(positiveCharIkis),
+      medianIkiMs,
       rolloverCount,
       rolloverEligibleCount,
       attemptedWords: maxWordReached >= 0 ? maxWordReached + 1 : 0,
@@ -830,6 +1000,9 @@ export function align(log: RawLogV1_1): AlignedLog {
   };
   if (log.resultId !== undefined) {
     aligned.resultId = log.resultId;
+  }
+  if (log.abortedAt !== undefined) {
+    aligned.abortedAt = log.abortedAt;
   }
   return aligned;
 }

@@ -34,6 +34,8 @@ export type KeyEventV1_1 = {
   code: string;
   /** Produced key / post-emulation character (e.g. "t", " ", "Backspace", "Shift"). */
   key: string;
+  /** Optional auto-repeat flag (present for held Backspace repeats; regular/modifier repeats are dropped). */
+  repeat?: boolean;
 };
 
 export type RawLogV1_1 = {
@@ -42,8 +44,10 @@ export type RawLogV1_1 = {
   logId: string;
   /** Saved result ID when a completed test has a persisted result. */
   resultId?: string;
-  /** True for aborted/restarted runs (captured locally when >= 5 keys; never uploaded to R2). */
+  /** True for aborted/restarted runs (captured locally when >= 3 keys; never uploaded to R2). */
   aborted: boolean;
+  /** Optional ms since first keydown when abort/Tab/Esc triggered (from event.timeStamp). */
+  abortedAt?: number;
   /** Test start wall-clock timestamp (epoch ms). */
   startedAt: number;
   /** Application version string. */
@@ -58,7 +62,7 @@ export type RawLogV1_1 = {
   settings: LogSettingsV1_1;
   /** Structured goal specification. */
   goal: GoalSpec;
-  /** Exact target text shown (truncated to words attempted in timed mode). */
+  /** Exact target text shown (including >= 2 lookahead words past last attempted in timed/aborted runs). */
   target: string;
   /** Ordered raw key events. */
   events: KeyEventV1_1[];
@@ -78,6 +82,8 @@ export type ErrorKind =
   | "skip"
   | "transpose"
   | "skipped_space";
+
+export type TransposeCause = "a_late" | "b_early" | "ambiguous";
 
 export type AlignedKeystroke = {
   /** Index in RawLogV1_1.events (0-based) for clickable raw trace inspection. */
@@ -112,6 +118,14 @@ export type AlignedKeystroke = {
   isWordBoundary: boolean;
   /** Error classification if this keystroke introduced an error. */
   error: ErrorKind | null;
+  /** Omitted target character when error is "skip" or "skipped_space", else null. */
+  omittedChar: string | null;
+  /** IKI (ms) bridging directly across an omitted character (non-null on omissions). */
+  bridgeIkiMs: number | null;
+  /** Time between the two swapped keys t(second) - t(first) on adjacent transpositions (ms). */
+  intraSwapIkiMs: number | null;
+  /** Kinematic cause on adjacent transpositions: whether target 'a' arrived late or 'b' arrived early. */
+  transposeCause: TransposeCause | null;
   /**
    * Recovery duration (ms) from this error press until typing cleanly recovers
    * past the mistake via Backspace / word-delete / stop-on-error retype.
@@ -144,6 +158,7 @@ export type AlignedLog = {
   logId: string;
   resultId?: string;
   aborted: boolean;
+  abortedAt?: number;
   startedAt: number;
   previewMs: number;
   platform: Platform;
@@ -157,6 +172,8 @@ export type AlignedLog = {
 export type TransitionBucketStats = {
   /** Number of non-paused, non-recovery transition attempts (includes ikiMs === 0). */
   n: number;
+  /** Count of USB/browser poll-frame ties where ikiMs === 0. */
+  nZeroIki: number;
   /** Number of observations with ikiMs > 0 included in log-IKI moments. */
   ikiLogN: number;
   /** Sum of ln(ikiMs) for observations with ikiMs > 0. */
@@ -167,14 +184,18 @@ export type TransitionBucketStats = {
   sumIkiMs: number;
   /** Count of observations with overlapMs > 0. */
   rolloverCount: number;
-  /** Count of observations where overlapMs !== null. */
+  /** Count of observations where overlapMs !== null (excludes d === null). */
   rolloverN: number;
   /** Sum of flightMs where flightMs !== null. */
   sumFlightMs: number;
-  /** Count of observations where flightMs !== null. */
+  /** Count of observations where flightMs !== null (excludes d === null). */
   flightN: number;
-  /** Error count attributed to this transition. */
+  /** Total error count attributed to this transition. */
   errs: number;
+  /** Transposition error count attributed to this transition. */
+  nTrans: number;
+  /** Omission ("skip" / "skipped_space") error count attributed to this transition. */
+  nOmit: number;
   /** Total recovery duration (ms) attributed to errors on this transition. */
   errRecoveryMs: number;
   /** Count of completed error recoveries attributed to this transition. */
@@ -263,6 +284,8 @@ export type BiomechanicalClass =
   | "word-boundary"
   | "other";
 
+export type ClassificationSource = "empirical" | "geometry" | "fallback";
+
 export type ConfidenceLevel = "low" | "medium" | "high";
 
 export type BottleneckItem = {
@@ -272,6 +295,8 @@ export type BottleneckItem = {
   isWordBoundary: boolean;
   /** Biomechanical grouping used for Tier 1 self-ceiling comparison. */
   biomechanicalClass: BiomechanicalClass;
+  /** Whether biomechanicalClass was inferred empirically from overlap/flight or fell back to QWERTY geometry/other. */
+  classificationSource: ClassificationSource;
   /** Unweighted observation count across all weeks. */
   rawN: number;
   /** Recency-weighted observation count. */
@@ -323,6 +348,8 @@ export type AttributeOptions = {
   minSamplesForCeiling?: number;
   /** Minimum distinct transitions in a biomechanical class before falling back to overall ceiling (default 5). */
   minClassTransitions?: number;
+  /** Minimum clean rollover/flight samples before empirical IND/SHR/SFB inference overrides QWERTY geometry (default 10). */
+  minEmpiricalSamples?: number;
   /** Maximum number of ranked bottlenecks returned (default 50). */
   limit?: number;
 };

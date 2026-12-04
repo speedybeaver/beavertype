@@ -2,6 +2,7 @@ import type {
   AttributeOptions,
   BiomechanicalClass,
   BottleneckItem,
+  ClassificationSource,
   CollapsedTransitionStats,
   ConfidenceLevel,
   GoalSpec,
@@ -100,9 +101,51 @@ const QWERTY_KEY_MAP: Readonly<Record<string, KeyGeo>> = {
 const DEFAULT_CEILING_PERCENTILE = 0.1;
 const DEFAULT_MIN_SAMPLES_FOR_CEILING = 3;
 const DEFAULT_MIN_CLASS_TRANSITIONS = 5;
+export const DEFAULT_MIN_EMPIRICAL_SAMPLES = 10;
 const DEFAULT_BOTTLENECK_LIMIT = 50;
 const MS_PER_CHAR_TO_WPM = 12_000; // 60_000 ms/min / 5 chars/word
 const Z_90 = 1.645;
+
+/**
+ * Outcome-first biomechanical classification from a transition's own clean
+ * rollover ratio and flight time (zero prescribed fingering).
+ *
+ * Returns null when sample counts are too sparse or the user does not exhibit
+ * rollover separation, signaling callers to fall back to QWERTY geometry.
+ */
+export function inferEmpiricalBiomechanicalClass(
+  rolloverRatio: number | null,
+  meanFlightMs: number | null,
+  rolloverN: number,
+  flightN: number,
+  options?: {
+    minEmpiricalSamples?: number;
+    userExhibitsRollover?: boolean;
+  },
+): BiomechanicalClass | null {
+  const minSamples =
+    options?.minEmpiricalSamples ?? DEFAULT_MIN_EMPIRICAL_SAMPLES;
+  if (
+    rolloverRatio === null ||
+    meanFlightMs === null ||
+    rolloverN < minSamples ||
+    flightN < minSamples ||
+    options?.userExhibitsRollover === false
+  ) {
+    return null;
+  }
+
+  // Empirical SFB: near-zero overlap with positive release-before-press flight gap.
+  if (rolloverRatio <= 0.15 && meanFlightMs > 0) {
+    return "same-finger";
+  }
+  // Empirical IND (independent hands/fingers): high overlap and deeply negative flight.
+  if (rolloverRatio >= 0.6 && meanFlightMs <= -5) {
+    return "hand-alt";
+  }
+  // Empirical SHR (same-hand roll): intermediate overlap / partial rollover.
+  return "same-hand-roll";
+}
 
 function isQwertyLayout(layout: string | null | undefined): boolean {
   if (layout === undefined || layout === null || layout === "") {
@@ -299,6 +342,8 @@ export function attribute(
     options?.minSamplesForCeiling ?? DEFAULT_MIN_SAMPLES_FOR_CEILING;
   const minClassTransitions =
     options?.minClassTransitions ?? DEFAULT_MIN_CLASS_TRANSITIONS;
+  const minEmpiricalSamples =
+    options?.minEmpiricalSamples ?? DEFAULT_MIN_EMPIRICAL_SAMPLES;
   const limit = options?.limit ?? DEFAULT_BOTTLENECK_LIMIT;
 
   const totalTests = collapsed.completedCount + collapsed.abortedCount;
@@ -330,11 +375,13 @@ export function attribute(
     };
   }
 
-  // Classify transitions and compute overall rollover / flight / raw totals.
+  // Classify transitions (outcome-first empirical IND/SHR/SFB when sample count allows,
+  // falling back to QWERTY geometry only for sparse pairs) and compute overall totals.
   type PreparedTransition = {
     transition: string;
     stats: CollapsedTransitionStats;
     bioClass: BiomechanicalClass;
+    classificationSource: ClassificationSource;
     meanIkiMs: number;
     geometricMeanIkiMs: number | null;
     errorRate: number;
@@ -350,10 +397,31 @@ export function attribute(
   let totalRolloverN = 0;
   let totalFlightMs = 0;
   let totalFlightN = 0;
+  let maxTransitionRolloverRatio = 0;
+
+  for (const [, t] of entries) {
+    totalWeightedN += t.n;
+    totalRawTransitions += t.rawN;
+    totalRolloverCount += t.rolloverCount;
+    totalRolloverN += t.rolloverN;
+    totalFlightMs += t.sumFlightMs;
+    totalFlightN += t.flightN;
+    if (!t.isWordBoundary && t.rolloverN >= minEmpiricalSamples) {
+      const ratio = t.rolloverCount / t.rolloverN;
+      if (ratio > maxTransitionRolloverRatio) {
+        maxTransitionRolloverRatio = ratio;
+      }
+    }
+  }
+
+  const overallRolloverRatioRaw =
+    totalRolloverN > 0 ? totalRolloverCount / totalRolloverN : null;
+  const userExhibitsRollover =
+    (overallRolloverRatioRaw !== null && overallRolloverRatioRaw >= 0.15) ||
+    maxTransitionRolloverRatio >= 0.3;
 
   const prepared: PreparedTransition[] = [];
   for (const [transition, t] of entries) {
-    const bioClass = classifyTransition(transition, t.isWordBoundary, layout);
     const meanIkiMs = t.sumIkiMs / t.n;
     const geometricMeanIkiMs =
       t.ikiLogN > 0 ? Math.exp(t.sumLogIki / t.ikiLogN) : null;
@@ -365,17 +433,34 @@ export function attribute(
       t.rolloverN > 0 ? t.rolloverCount / t.rolloverN : null;
     const meanFlightMs = t.flightN > 0 ? t.sumFlightMs / t.flightN : null;
 
-    totalWeightedN += t.n;
-    totalRawTransitions += t.rawN;
-    totalRolloverCount += t.rolloverCount;
-    totalRolloverN += t.rolloverN;
-    totalFlightMs += t.sumFlightMs;
-    totalFlightN += t.flightN;
+    let bioClass: BiomechanicalClass;
+    let classificationSource: ClassificationSource;
+
+    if (t.isWordBoundary || transition.includes(SPACE_TOKEN)) {
+      bioClass = "word-boundary";
+      classificationSource = "geometry";
+    } else {
+      const empirical = inferEmpiricalBiomechanicalClass(
+        rolloverRatio,
+        meanFlightMs,
+        t.rolloverN,
+        t.flightN,
+        { minEmpiricalSamples, userExhibitsRollover },
+      );
+      if (empirical !== null) {
+        bioClass = empirical;
+        classificationSource = "empirical";
+      } else {
+        bioClass = classifyTransition(transition, t.isWordBoundary, layout);
+        classificationSource = bioClass === "other" ? "fallback" : "geometry";
+      }
+    }
 
     prepared.push({
       transition,
       stats: t,
       bioClass,
+      classificationSource,
       meanIkiMs,
       geometricMeanIkiMs,
       errorRate,
@@ -516,6 +601,7 @@ export function attribute(
       transition: item.transition,
       isWordBoundary: item.stats.isWordBoundary,
       biomechanicalClass: item.bioClass,
+      classificationSource: item.classificationSource,
       rawN: item.stats.rawN,
       weightedN: round2(item.stats.n),
       meanIkiMs: round2(item.meanIkiMs),

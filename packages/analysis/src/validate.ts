@@ -244,6 +244,7 @@ function validateEvents(
     const d = item["d"];
     const code = item["code"];
     const key = item["key"];
+    const repeat = item["repeat"];
 
     if (!isFiniteNonNegative(t)) {
       issues.push({
@@ -278,17 +279,28 @@ function validateEvents(
       });
     }
 
+    if (repeat !== undefined && typeof repeat !== "boolean") {
+      issues.push({
+        path: `${prefix}.repeat`,
+        message: "must be a boolean when present",
+      });
+    }
+
     if (isFiniteNonNegative(t)) {
       prevT = t;
     }
 
     if (issues.length === startIssues) {
-      events.push({
+      const ev: KeyEventV1_1 = {
         t: t as number,
         d: d as number | null,
         code: code as string,
         key: key as string,
-      });
+      };
+      if (typeof repeat === "boolean") {
+        ev.repeat = repeat;
+      }
+      events.push(ev);
     }
   }
 
@@ -331,6 +343,14 @@ export function validateRawLogV1_1(
   const aborted = input["aborted"];
   if (typeof aborted !== "boolean") {
     issues.push({ path: "aborted", message: "must be a boolean" });
+  }
+
+  const abortedAt = input["abortedAt"];
+  if (abortedAt !== undefined && !isFiniteNonNegative(abortedAt)) {
+    issues.push({
+      path: "abortedAt",
+      message: "must be a non-negative finite number when present",
+    });
   }
 
   const startedAt = input["startedAt"];
@@ -408,6 +428,9 @@ export function validateRawLogV1_1(
   };
   if (resultId !== undefined) {
     log.resultId = resultId as string;
+  }
+  if (abortedAt !== undefined) {
+    log.abortedAt = abortedAt as number;
   }
 
   return { ok: true, value: log };

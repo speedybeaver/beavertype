@@ -85,6 +85,7 @@ function createEmptyTransitionStats(
 ): TransitionBucketStats {
   return {
     n: 0,
+    nZeroIki: 0,
     ikiLogN: 0,
     sumLogIki: 0,
     sumLogIki2: 0,
@@ -94,6 +95,8 @@ function createEmptyTransitionStats(
     sumFlightMs: 0,
     flightN: 0,
     errs: 0,
+    nTrans: 0,
+    nOmit: 0,
     errRecoveryMs: 0,
     errRecoveryN: 0,
     isWordBoundary,
@@ -119,6 +122,7 @@ function mergeTransitionStats(
 ): TransitionBucketStats {
   return {
     n: a.n + b.n,
+    nZeroIki: a.nZeroIki + b.nZeroIki,
     ikiLogN: a.ikiLogN + b.ikiLogN,
     sumLogIki: a.sumLogIki + b.sumLogIki,
     sumLogIki2: a.sumLogIki2 + b.sumLogIki2,
@@ -128,6 +132,8 @@ function mergeTransitionStats(
     sumFlightMs: a.sumFlightMs + b.sumFlightMs,
     flightN: a.flightN + b.flightN,
     errs: a.errs + b.errs,
+    nTrans: a.nTrans + b.nTrans,
+    nOmit: a.nOmit + b.nOmit,
     errRecoveryMs: a.errRecoveryMs + b.errRecoveryMs,
     errRecoveryN: a.errRecoveryN + b.errRecoveryN,
     isWordBoundary: a.isWordBoundary || b.isWordBoundary,
@@ -277,6 +283,8 @@ function accumulateSingleLog(
       entry.ikiLogN += 1;
       entry.sumLogIki += logIki;
       entry.sumLogIki2 += logIki * logIki;
+    } else if (ks.ikiMs === 0) {
+      entry.nZeroIki += 1;
     }
 
     if (ks.overlapMs !== null) {
@@ -293,6 +301,11 @@ function accumulateSingleLog(
 
     if (ks.error !== null) {
       entry.errs += 1;
+      if (ks.error === "transpose") {
+        entry.nTrans += 1;
+      } else if (ks.error === "skip" || ks.error === "skipped_space") {
+        entry.nOmit += 1;
+      }
       if (
         ks.errRecoveryMs !== null &&
         ks.errRecoveryMs > 0 &&
@@ -470,6 +483,7 @@ export function collapseWindowedStats(
       if (acc === undefined) {
         acc = {
           n: 0,
+          nZeroIki: 0,
           ikiLogN: 0,
           sumLogIki: 0,
           sumLogIki2: 0,
@@ -479,6 +493,8 @@ export function collapseWindowedStats(
           sumFlightMs: 0,
           flightN: 0,
           errs: 0,
+          nTrans: 0,
+          nOmit: 0,
           errRecoveryMs: 0,
           errRecoveryN: 0,
           isWordBoundary: tStats.isWordBoundary,
@@ -489,6 +505,7 @@ export function collapseWindowedStats(
       }
 
       acc.n += tStats.n * weight;
+      acc.nZeroIki += tStats.nZeroIki * weight;
       acc.ikiLogN += tStats.ikiLogN * weight;
       acc.sumLogIki += tStats.sumLogIki * weight;
       acc.sumLogIki2 += tStats.sumLogIki2 * weight;
@@ -498,6 +515,8 @@ export function collapseWindowedStats(
       acc.sumFlightMs += tStats.sumFlightMs * weight;
       acc.flightN += tStats.flightN * weight;
       acc.errs += tStats.errs * weight;
+      acc.nTrans += tStats.nTrans * weight;
+      acc.nOmit += tStats.nOmit * weight;
       acc.errRecoveryMs += tStats.errRecoveryMs * weight;
       acc.errRecoveryN += tStats.errRecoveryN * weight;
       acc.isWordBoundary = acc.isWordBoundary || tStats.isWordBoundary;

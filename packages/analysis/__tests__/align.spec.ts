@@ -336,18 +336,147 @@ describe("align", () => {
   });
 
   it("does not score unreached target text as skips on aborted runs or timed-mode targets", () => {
-    // Aborted after typing "the qu" out of "the quick brown fox"
+    // Aborted after typing "the qu" out of "the quick brown fox" (keeps >=2 lookahead words)
     const abortedLog = makeTestLog({
       aborted: true,
+      abortedAt: 420.5,
       resultId: undefined,
       target: "the quick brown fox",
       events: typeEvents("the qu", 55),
     });
     const aligned = align(abortedLog);
     expect(aligned.aborted).toBe(true);
+    expect(aligned.abortedAt).toBe(420.5);
     expect(aligned.summary.errorCount).toBe(0);
     expect(aligned.summary.correctChars).toBe(6);
     expect(aligned.summary.attemptedWords).toBe(2);
     expect(aligned.summary.totalTargetWords).toBe(4);
+  });
+
+  it("keeps held Backspace auto-repeats (repeat: true) in replay without desync", () => {
+    const events: KeyEventV1_1[] = [
+      { t: 0, d: 50, code: "KeyT", key: "t" },
+      { t: 50, d: 50, code: "KeyX", key: "x" }, // err on "th"
+      { t: 100, d: 50, code: "KeyY", key: "y" },
+      { t: 150, d: 50, code: "KeyZ", key: "z" },
+      { t: 250, d: 30, code: "Backspace", key: "Backspace", repeat: false },
+      { t: 280, d: 30, code: "Backspace", key: "Backspace", repeat: true },
+      { t: 310, d: 30, code: "Backspace", key: "Backspace", repeat: true },
+      { t: 370, d: 50, code: "KeyH", key: "h" }, // recovers pos 1: 370 - 50 = 320ms
+      { t: 420, d: 50, code: "KeyE", key: "e" },
+    ];
+    const aligned = align(makeTestLog({ target: "the", events }));
+    expect(aligned.summary.backspaceCount).toBe(3);
+    expect(aligned.trace[1]?.wasDeleted).toBe(true);
+    expect(aligned.trace[2]?.wasDeleted).toBe(true);
+    expect(aligned.trace[3]?.wasDeleted).toBe(true);
+    expect(aligned.trace[1]?.errRecoveryMs).toBe(320);
+    expect(aligned.trace[8]?.transition).toBe("he");
+    expect(aligned.trace[8]?.error).toBeNull();
+    expect(aligned.summary.correctChars).toBe(3);
+  });
+
+  it("enforces Monkeytype Space cursor rules (char-0 no-op, mid-word jump) and omits with bridgeIkiMs", () => {
+    // Leading space at char 0 + double space at start of word 2 are true no-ops
+    // and must not enter the edit buffer (so Backspace still deletes the inter-word space).
+    const events: KeyEventV1_1[] = [
+      { t: 0, d: 50, code: "Space", key: " " }, // no-op at word 0 char 0
+      { t: 50, d: 50, code: "KeyT", key: "t" },
+      { t: 100, d: 50, code: "KeyH", key: "h" },
+      { t: 150, d: 50, code: "KeyE", key: "e" },
+      { t: 200, d: 50, code: "Space", key: " " }, // valid space -> word 1 char 0
+      { t: 250, d: 50, code: "Space", key: " " }, // no-op at word 1 char 0
+      { t: 300, d: 50, code: "KeyE", key: "e" },
+      { t: 350, d: 50, code: "KeyN", key: "n" },
+      { t: 400, d: 50, code: "KeyD", key: "d" },
+    ];
+    const aligned = align(makeTestLog({ target: "the end", events }));
+    expect(aligned.trace[0]?.error).toBeNull();
+    expect(aligned.trace[0]?.targetPos).toBeNull();
+    expect(aligned.trace[5]?.error).toBeNull();
+    expect(aligned.trace[5]?.targetPos).toBeNull();
+    expect(aligned.summary.errorCount).toBe(0);
+    expect(aligned.summary.correctChars).toBe(7);
+
+    // Mid-word space jumps to next word and tags omission with omittedChar + bridgeIkiMs
+    const midWordSpace: KeyEventV1_1[] = [
+      { t: 0, d: 50, code: "KeyQ", key: "q" },
+      { t: 50, d: 50, code: "KeyU", key: "u" },
+      { t: 115, d: 50, code: "Space", key: " " }, // jumps from "quick" to "fox"
+      { t: 165, d: 50, code: "KeyF", key: "f" },
+      { t: 215, d: 50, code: "KeyO", key: "o" },
+      { t: 265, d: 50, code: "KeyX", key: "x" },
+    ];
+    const jumped = align(
+      makeTestLog({ target: "quick fox", events: midWordSpace }),
+    );
+    expect(jumped.trace[2]?.error).toBe("skip");
+    expect(jumped.trace[2]?.omittedChar).toBe("i");
+    expect(jumped.trace[2]?.bridgeIkiMs).toBe(65);
+    expect(jumped.trace[3]?.error).toBeNull();
+    expect(jumped.trace[3]?.wordIndex).toBe(1);
+  });
+
+  it("tags adjacent transpositions with intraSwapIkiMs, b_early vs a_late, and word-boundary swaps at timeout/abort", () => {
+    // Baseline ~50ms per char.
+    // Case 1: b_early in "the end" -> 't'(0), 'e'(40), 'h'(52) [leadRatio=0.8, lagRatio=1.04]
+    const bEarlyEvents: KeyEventV1_1[] = [
+      { t: 0, d: 60, code: "KeyT", key: "t" },
+      { t: 40, d: 60, code: "KeyE", key: "e" },
+      { t: 52, d: 60, code: "KeyH", key: "h" },
+      { t: 102, d: 60, code: "Space", key: " " },
+      { t: 152, d: 60, code: "KeyE", key: "e" },
+      { t: 202, d: 60, code: "KeyN", key: "n" },
+      { t: 252, d: 60, code: "KeyD", key: "d" },
+    ];
+    const bEarly = align(
+      makeTestLog({ target: "the end", events: bEarlyEvents }),
+    );
+    expect(bEarly.trace[1]?.error).toBe("transpose");
+    expect(bEarly.trace[1]?.intraSwapIkiMs).toBe(12);
+    expect(bEarly.trace[1]?.transposeCause).toBe("b_early");
+    expect(bEarly.trace[2]?.transposeCause).toBe("b_early");
+
+    // Case 2: a_late in "the end" -> 't'(0), 'e'(98), 'h'(116) [leadRatio=1.96, lagRatio=2.32]
+    const aLateEvents: KeyEventV1_1[] = [
+      { t: 0, d: 60, code: "KeyT", key: "t" },
+      { t: 98, d: 60, code: "KeyE", key: "e" },
+      { t: 116, d: 60, code: "KeyH", key: "h" },
+      { t: 166, d: 60, code: "Space", key: " " },
+      { t: 216, d: 60, code: "KeyE", key: "e" },
+      { t: 266, d: 60, code: "KeyN", key: "n" },
+      { t: 316, d: 60, code: "KeyD", key: "d" },
+    ];
+    const aLate = align(
+      makeTestLog({ target: "the end", events: aLateEvents }),
+    );
+    expect(aLate.trace[1]?.error).toBe("transpose");
+    expect(aLate.trace[1]?.intraSwapIkiMs).toBe(18);
+    expect(aLate.trace[1]?.transposeCause).toBe("a_late");
+
+    // Case 3: Word-boundary transposition right at timeout/abort with >=2 lookahead words:
+    // target = "the end now later", typed "thee " (swapped space and 'e' of "end") then Tab abort!
+    const wbSwapEvents: KeyEventV1_1[] = [
+      { t: 0, d: 60, code: "KeyT", key: "t" },
+      { t: 50, d: 60, code: "KeyH", key: "h" },
+      { t: 100, d: 60, code: "KeyE", key: "e" },
+      { t: 142, d: 60, code: "KeyE", key: "e" }, // arrived before Space
+      { t: 155, d: 60, code: "Space", key: " " }, // Space arrived 13ms later
+      { t: 230, d: 40, code: "Tab", key: "Tab" }, // abort trigger
+    ];
+    const wbSwap = align(
+      makeTestLog({
+        aborted: true,
+        abortedAt: 230,
+        target: "the end now later",
+        events: wbSwapEvents,
+      }),
+    );
+    expect(wbSwap.trace[3]?.error).toBe("transpose");
+    expect(wbSwap.trace[3]?.isWordBoundary).toBe(true);
+    expect(wbSwap.trace[3]?.intraSwapIkiMs).toBe(13);
+    expect(wbSwap.trace[4]?.error).toBe("transpose");
+    expect(wbSwap.trace[4]?.isWordBoundary).toBe(true);
+    expect(wbSwap.trace[5]?.kind).toBe("other");
   });
 });

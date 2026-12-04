@@ -19,9 +19,10 @@ describe("validateRawLogV1_1", () => {
     }
   });
 
-  it("accepts an aborted log without resultId and with sustained goal", () => {
+  it("accepts an aborted log without resultId, with abortedAt, repeated Backspace, and sustained goal", () => {
     const log = makeTestLog({
       aborted: true,
+      abortedAt: 165.4,
       resultId: undefined,
       goal: {
         mode: "time",
@@ -29,12 +30,25 @@ describe("validateRawLogV1_1", () => {
         language: "english_1k",
         kind: "sustained",
       },
+      target: "the end now later",
+      events: [
+        { t: 0, d: 55, code: "KeyT", key: "t" },
+        { t: 45, d: 50, code: "KeyE", key: "e" },
+        { t: 55, d: 50, code: "KeyH", key: "h" },
+        { t: 110, d: 35, code: "Backspace", key: "Backspace", repeat: false },
+        { t: 140, d: 35, code: "Backspace", key: "Backspace", repeat: true },
+      ],
     });
     delete log.resultId;
     const parsed = parseRawLogV1_1(JSON.stringify(log));
     expect(parsed.aborted).toBe(true);
+    expect(parsed.abortedAt).toBe(165.4);
     expect(parsed.resultId).toBeUndefined();
+    expect(parsed.events[4]?.repeat).toBe(true);
     expect(parsed.goal.kind).toBe("sustained");
+
+    const badAbort = validateRawLogV1_1({ ...log, abortedAt: -10 });
+    expect(badAbort.ok).toBe(false);
   });
 
   it("allows same-poll-tick chords (equal consecutive timestamps)", () => {

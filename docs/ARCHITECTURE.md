@@ -23,9 +23,9 @@ raw keystroke log  →  aligned keystrokes  →  windowed mergeable stats  →  
 
 ## Raw keystroke log v1.1 (locked)
 
-Immutable, versioned JSON per test (completed or aborted with ≥5 keys).
+Immutable, versioned JSON per test (completed or aborted with ≥3 keys).
 
-- **Local storage (Phase 1a):** IndexedDB in the browser, storing both completed and aborted runs (≥5 keys).
+- **Local storage (Phase 1a):** IndexedDB in the browser, storing both completed and aborted runs (≥3 keys, capturing word-1 cold-start swaps like `teh` + `Tab`).
 - **Cloud storage (Phase 1b, opt-in):** One gzipped JSON file per **completed** test. R2 key: `logs/{userId}/{yyyy-mm}/{logId}.json.gz`. Aborted runs stay local-only and are never uploaded to R2.
 
 ```jsonc
@@ -33,7 +33,8 @@ Immutable, versioned JSON per test (completed or aborted with ≥5 keys).
   "v": "1.1",
   "logId": "01JDM8Z6N3K8Q7M4W2P9V1X0AB",               // client-generated ULID
   "resultId": "6b0bb5c2c84887812381d504",               // optional; present when a completed test has a saved result
-  "aborted": false,                                     // true for aborted/restarted runs (≥5 keys, local-only)
+  "aborted": false,                                     // true for aborted/restarted runs (≥3 keys, local-only)
+  "abortedAt": 1420.5,                                  // optional; ms since first keydown when abort/Tab/Esc triggered
   "startedAt": 1795900000000,                           // epoch ms
   "appVersion": "26.43.0",
   "clock": "event.timeStamp",                           // always event.timeStamp, never performance.now()
@@ -58,7 +59,7 @@ Immutable, versioned JSON per test (completed or aborted with ≥5 keys).
     "targetWpm": 240,
     "kind": "peak"                                      // "peak" (PB) | "sustained"
   },
-  "target": "the end",                                  // exact target text shown (see timed-mode rule below)
+  "target": "the end now later",                        // exact target shown (incl. ≥2 lookahead words past last attempted)
   "events": [
     { "t": 0.0,   "d": 62.1, "code": "KeyT",  "key": "t" },
     { "t": 48.3,  "d": 55.4, "code": "KeyH",  "key": "h" },
@@ -66,19 +67,19 @@ Immutable, versioned JSON per test (completed or aborted with ≥5 keys).
     { "t": 140.2, "d": 58.0, "code": "Space", "key": " " },
     { "t": 186.9, "d": 49.6, "code": "KeyE",  "key": "e" },
     { "t": 231.4, "d": 66.3, "code": "KeyN",  "key": "n" },
-    { "t": 279.0, "d": null, "code": "KeyD",  "key": "d" } // null if keyup still unseen after ~250 ms tail wait
+    { "t": 279.0, "d": null, "code": "KeyD",  "key": "d" } // null if keyup still unseen after ~100–250 ms tail wait
   ]
 }
 ```
 
 ### Capture invariants (v1.1)
 
-- **Clock & hold resolution:** Press time `t` (ms since first keydown) and hold duration `d` (`keyup.timeStamp - keydown.timeStamp`) are recorded at 0.1 ms resolution directly from `event.timeStamp` — never `performance.now()`, never fabricated keyups. After test end, the capture listener waits up to ~250 ms in the background for trailing held keys to release; if a key is still held (or its `keyup` is never observed), `d` is `null`.
-- **Events captured:** Every press and release is recorded, including `Backspace` and modifiers (`Shift`, `Alt`, `Control`, `Meta`). Auto-repeat events (`event.repeat === true`) are dropped.
+- **Clock & hold resolution:** Press time `t` (ms since first keydown) and hold duration `d` (`keyup.timeStamp - keydown.timeStamp`) are recorded at 0.1 ms resolution directly from `event.timeStamp` — never `performance.now()`, never fabricated keyups. After test end **and after abort**, the capture listener waits ~100–250 ms in the background for trailing held keys to release; if a key is still held (or its `keyup` is never observed), `d` is `null`. Downstream analysis excludes `d === null` only from hold/overlap/flight denominators, never from IKI, alignment, or error counts.
+- **Events captured & auto-repeat rule:** Every press and release is recorded, including `Backspace` and modifiers (`Shift`, `Alt`, `Control`, `Meta`). Auto-repeat events (`event.repeat === true`) are dropped **for regular and modifier keys only — NEVER for `Backspace`** (holding `Backspace` deletes multiple characters, so dropping repeated `Backspace` events permanently desyncs replay alignment; optional `repeat: true` may be recorded on repeated `Backspace` events).
 - **Physical key and produced character are both kept:** `code` (`KeyboardEvent.code`) is the physical key (for finger/reach geometry across layouts); `key` is the produced character (post-emulation character when `emulatedLayout` is active) used to align against `target`. Together they reveal layout, Shift hand, and motor vs ordering errors.
-- **Timed-mode target rule:** In timed tests, truncate `target` to the words attempted before saving the log so unreached lookahead buffer words are never scored as skips.
+- **Timed & aborted target lookahead rule:** In timed and aborted tests, keep **at least 2 lookahead words past the last attempted word** in `target` (never hard-truncate right at the last typed word) so word-boundary transpositions right at timeout or abort are recognized rather than misclassified as random substitutions. `align()` never scores unreached lookahead words as skips.
 - **Platform:** Recorded explicitly (`"mac" | "win" | "linux" | "other"`) for deterministic word-delete alignment (`Alt+Backspace` on `mac`, `Ctrl+Backspace` on `win`/`linux`).
-- **Aborted runs:** Runs aborted or restarted after ≥5 keys are captured locally (`aborted: true`, `resultId` omitted) because fast typists disproportionately abort runs containing errors or slow starts; excluding them biases bottleneck attribution. Aborted runs stay local-only and are never uploaded to R2.
+- **Aborted runs:** Runs aborted or restarted after **≥3 keys** are captured locally (`aborted: true`, optional `abortedAt` timestamp from the Tab/Esc/abort trigger, `resultId` omitted, same ~100–250 ms post-abort keyup grace window) because fast typists disproportionately abort runs containing word-1 swaps (`teh` + `Tab`) or slow starts; excluding them biases bottleneck attribution. Aborted runs stay local-only and are never uploaded to R2.
 - **Multiple goals:** `goal` is a structured reference distinguishing `"peak"` (PB) vs `"sustained"` goals so a user can track multiple training targets independently.
 - **Size & limits:** About 0.5–1 KB gzipped per 10-word test, ~10 KB per 60 s test at 235 WPM. The browser cannot observe which physical finger pressed a key, and timestamps are quantized by USB polling and the browser timer (Chrome 0.1 ms, Firefox 1 ms).
 
@@ -102,11 +103,20 @@ type AlignedKeystroke = {
   transition: string | null;   // e.g. "th", "␣t", "e␣"
   isWordBoundary: boolean;
   error: "sub" | "ins" | "extra" | "skip" | "transpose" | "skipped_space" | null;
+  omittedChar: string | null;   // omitted target char on "skip" / "skipped_space"
+  bridgeIkiMs: number | null;   // IKI bridging across an omitted char (distinguishes dropped vs unactuated key)
+  intraSwapIkiMs: number | null; // t(second) - t(first) on adjacent transpositions
+  transposeCause: "a_late" | "b_early" | "ambiguous" | null; // whether target 'a' arrived late or 'b' arrived early
   errRecoveryMs: number | null; // error press → recovery complete, attributed to triggering transition
   isRecovery: boolean;
   wasDeleted: boolean;
 };
 ```
+
+Replay fidelity in `align()`:
+- Pure modifiers (`Shift`, `Alt`, `Control`, `Meta`, `AltGraph`, `CapsLock`) live on a parallel active-modifier track and never pollute letter-to-letter `ikiMs`.
+- Monkeytype Space cursor rules are preserved: `Space` at char 0 of a word is a true no-op (does not advance cursor or push onto the edit buffer), mid-word `Space` jumps to the next word, and `stopOnError: "letter"` / `true` does not advance on wrong keys.
+- Missing hold durations (`d === null`) are excluded **only** from hold/overlap/flight denominators, never from IKI, alignment, or error counts.
 
 ### Windowed mergeable `Stats`
 
@@ -115,11 +125,12 @@ Rather than unweighted forever-cumulative sums, `WindowedStats` groups sufficien
 Each transition in a weekly bucket stores commutative, associative sufficient statistics:
 
 - `n`: non-paused, non-recovery attempt count
+- `nZeroIki`: count of USB/browser poll-frame ties (`ikiMs === 0`)
 - `ikiLogN`, `sumLogIki`, `sumLogIki2`: log-IKI moments — **`ikiMs > 0` is strictly guarded before `Math.log(ikiMs)`** because high-speed same-poll-tick chords yield `ikiMs === 0` (which would otherwise poison moments with `-Infinity` / `NaN`)
 - `sumIkiMs`: raw non-paused IKI sum (includes `ikiMs === 0`)
-- `rolloverCount`, `rolloverN`: rollover frequency (`overlapMs > 0`)
-- `sumFlightMs`, `flightN`: flight-time moments (`flightMs = ikiMs - prev.d`)
-- `errs`, `errRecoveryMs`, `errRecoveryN`: error count and total/count of error-recovery durations
+- `rolloverCount`, `rolloverN`: rollover frequency (`overlapMs > 0`, denominator excludes `d === null`)
+- `sumFlightMs`, `flightN`: flight-time moments (`flightMs = ikiMs - prev.d`, denominator excludes `d === null`)
+- `errs`, `nTrans`, `nOmit`, `errRecoveryMs`, `errRecoveryN`: total errors, transposition count, omission count, and total/count of error-recovery durations
 - `isWordBoundary`: intra-word vs word-boundary tag
 
 Each weekly bucket also tracks run metadata (completed/aborted test counts, total keystrokes, active typing ms, `previewMs` moments, and a mergeable polling-quantum hit histogram). Outlier pauses (above `2.5 × log median IKI`, clamped to `[250 ms, 2000 ms]`) are filtered before accumulating timing moments so distractions do not distort transition means while genuine slow transitions are preserved.
@@ -148,7 +159,7 @@ fatigue(session: TestResult[], model: SkillModel): "ok" | "slowing" | "break"
 
 Day-1 attribution (`attribute()`) requires **zero external priors, zero tokenizing/chunks, and zero prescribed fingering**:
 
-1. Transitions are grouped into descriptive biomechanical classes (`hand-alt`, `same-hand-roll`, `same-finger`, `word-boundary`, `other`) using standard QWERTY geometry, falling back gracefully to the user's overall ceiling for non-QWERTY / emulated layouts or unmapped keys.
+1. **Outcome-first biomechanical classification:** Transitions are grouped into descriptive biomechanical classes (`hand-alt` / IND, `same-hand-roll` / SHR, `same-finger` / SFB, `word-boundary`, `other`). When a transition has sufficient clean overlap and flight-time observations (`rolloverN >= 10` & `flightN >= 10`) and the user's typing exhibits rollover separation, its class is inferred **empirically from the user's own rollover ratio and flight time** (capturing alt-fingering and non-QWERTY layouts without prescribed fingering). QWERTY geometry is used only as a fallback for sparse pairs, and `"other"` falls back to the user's overall ceiling.
 2. Each class's benchmark ceiling is the **user's own 10th-percentile fastest `E[IKI]`** within that class (with safe fallback to the overall 10th percentile when sample counts are small).
 3. Each transition's effective cost prices both speed and error-recovery penalty:
    `effectiveCostMs = E[IKI] + P(err) * E[recoveryMs]`

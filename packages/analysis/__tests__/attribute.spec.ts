@@ -5,6 +5,7 @@ import {
   attribute,
   classifyTransition,
   computeWordlistFrequencies,
+  inferEmpiricalBiomechanicalClass,
 } from "../src/attribute";
 import { accumulate, createEmptyStats } from "../src/stats";
 import { makeTestLog } from "./fixtures";
@@ -245,9 +246,81 @@ describe("attribute (Tier 1 self-ceiling diagnostics)", () => {
       diag.bottlenecks.every((b) => b.biomechanicalClass === "other"),
     ).toBe(true);
     expect(
+      diag.bottlenecks.every((b) => b.classificationSource === "fallback"),
+    ).toBe(true);
+    expect(
       diag.bottlenecks.every((b) => Number.isFinite(b.estimatedWpmGain)),
     ).toBe(true);
     expect(diag.medianWpm).toBeNull();
     expect(diag.trimmedWpm).toBeNull();
+  });
+
+  it("uses outcome-first empirical IND/SHR/SFB classification when sample count allows and falls back to geometry for sparse pairs", () => {
+    expect(
+      inferEmpiricalBiomechanicalClass(0.85, -18, 15, 15, {
+        userExhibitsRollover: true,
+      }),
+    ).toBe("hand-alt");
+    expect(
+      inferEmpiricalBiomechanicalClass(0.4, -2, 15, 15, {
+        userExhibitsRollover: true,
+      }),
+    ).toBe("same-hand-roll");
+    expect(
+      inferEmpiricalBiomechanicalClass(0.05, 32, 15, 15, {
+        userExhibitsRollover: true,
+      }),
+    ).toBe("same-finger");
+    expect(
+      inferEmpiricalBiomechanicalClass(0.9, -20, 4, 4, {
+        userExhibitsRollover: true,
+      }),
+    ).toBeNull();
+    expect(
+      inferEmpiricalBiomechanicalClass(0, 40, 20, 20, {
+        userExhibitsRollover: false,
+      }),
+    ).toBeNull();
+
+    // Elite typist alt-fingers QWERTY SFB "ed" with strong rollover (flight = -20ms),
+    // types "ce" as true SFB (flight = +45ms, no overlap), and has sparse "qz" (n = 1).
+    const denseTarget = "ed ed ed ed ed ce ce ce ce ce";
+    const sparseTarget = "qz";
+    let stats = createEmptyStats();
+
+    for (let r = 0; r < 3; r += 1) {
+      stats = accumulate(
+        align(
+          makeTestLog({
+            target: denseTarget,
+            events: synthRun(denseTarget, { ed: 45, ce: 110 }, 50),
+          }),
+        ),
+        stats,
+      );
+    }
+    stats = accumulate(
+      align(
+        makeTestLog({
+          target: sparseTarget,
+          events: synthRun(sparseTarget, { qz: 130 }, 50),
+        }),
+      ),
+      stats,
+    );
+
+    const diag = attribute(stats);
+    const edItem = diag.bottlenecks.find((b) => b.transition === "ed");
+    const ceItem = diag.bottlenecks.find((b) => b.transition === "ce");
+    const qzItem = diag.bottlenecks.find((b) => b.transition === "qz");
+
+    expect(edItem?.biomechanicalClass).toBe("hand-alt");
+    expect(edItem?.classificationSource).toBe("empirical");
+
+    expect(ceItem?.biomechanicalClass).toBe("same-finger");
+    expect(ceItem?.classificationSource).toBe("empirical");
+
+    expect(qzItem?.biomechanicalClass).toBe("same-finger");
+    expect(qzItem?.classificationSource).toBe("geometry");
   });
 });

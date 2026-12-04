@@ -44,6 +44,7 @@ describe("stats (windowed accumulation, pause filtering, merge, decay)", () => {
 
     expect(th).toBeDefined();
     expect(th?.n).toBe(1);
+    expect(th?.nZeroIki).toBe(1);
     expect(th?.sumIkiMs).toBe(0);
     expect(th?.ikiLogN).toBe(0);
     expect(th?.sumLogIki).toBe(0);
@@ -54,6 +55,42 @@ describe("stats (windowed accumulation, pause filtering, merge, decay)", () => {
     expect(th?.rolloverCount).toBe(1);
     expect(th?.rolloverN).toBe(1);
     expect(th?.sumFlightMs).toBe(-60);
+  });
+
+  it("tracks nTrans and nOmit cleanly and excludes d === null only from rollover/flight denominators", () => {
+    // "teh" (transpose) + "quck" (omission of 'i') with d: null on several keys
+    const events: KeyEventV1_1[] = [
+      { t: 0, d: null, code: "KeyT", key: "t" },
+      { t: 45, d: null, code: "KeyE", key: "e" }, // transpose on "th", prev.d === null
+      { t: 60, d: 55, code: "KeyH", key: "h" }, // transpose on "he", prev.d === null
+      { t: 110, d: 55, code: "Space", key: " " },
+      { t: 160, d: 55, code: "KeyQ", key: "q" },
+      { t: 210, d: null, code: "KeyU", key: "u" },
+      { t: 275, d: 55, code: "KeyC", key: "c" }, // omission of 'i' on "ui", prev.d === null
+      { t: 325, d: null, code: "KeyK", key: "k" },
+    ];
+    const aligned = align(makeTestLog({ target: "the quick", events }));
+    const stats = accumulate(aligned);
+    const week = toIsoWeekKey(aligned.startedAt);
+    const bucket = stats.weeks[week];
+
+    // "th": d===null excluded from rolloverN/flightN, but STILL counted in n, ikiLogN, errs, nTrans!
+    expect(bucket?.transitions["th"]?.n).toBe(1);
+    expect(bucket?.transitions["th"]?.ikiLogN).toBe(1);
+    expect(bucket?.transitions["th"]?.errs).toBe(1);
+    expect(bucket?.transitions["th"]?.nTrans).toBe(1);
+    expect(bucket?.transitions["th"]?.rolloverN).toBe(0);
+    expect(bucket?.transitions["th"]?.flightN).toBe(0);
+
+    // "ui": omission counted in n, ikiLogN, errs, nOmit despite prev.d === null
+    expect(bucket?.transitions["ui"]?.n).toBe(1);
+    expect(bucket?.transitions["ui"]?.errs).toBe(1);
+    expect(bucket?.transitions["ui"]?.nOmit).toBe(1);
+    expect(bucket?.transitions["ui"]?.rolloverN).toBe(0);
+
+    // "qu": prev.d = 55 is present, so rolloverN = 1, flightN = 1
+    expect(bucket?.transitions["qu"]?.rolloverN).toBe(1);
+    expect(bucket?.transitions["qu"]?.flightN).toBe(1);
   });
 
   it("pause-filters distraction outliers while retaining genuine slow transitions", () => {

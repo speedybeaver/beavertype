@@ -6,6 +6,7 @@ export type {
   AttributeOptions,
   BiomechanicalClass,
   BottleneckItem,
+  ClassificationSource,
   CollapsedStats,
   CollapsedTransitionStats,
   CollapseOptions,
@@ -22,6 +23,7 @@ export type {
   PollingQuantumCandidate,
   RawLogV1_1,
   TransitionBucketStats,
+  TransposeCause,
   ValidationIssue,
   ValidationResult,
   WeekBucket,
@@ -59,5 +61,7 @@ export {
   attribute,
   classifyTransition,
   computeWordlistFrequencies,
+  DEFAULT_MIN_EMPIRICAL_SAMPLES,
+  inferEmpiricalBiomechanicalClass,
 } from "./attribute";
 export { estimatePollingQuantum } from "./math";
