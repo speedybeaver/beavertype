@@ -48,6 +48,7 @@ type BufferEntry = {
   transition: string | null;
   error: ErrorKind | null;
   t: number;
+  spaceWordStartTrigger?: ActiveRecovery;
 };
 
 type ActiveRecovery = {
@@ -549,6 +550,24 @@ export function align(log: RawLogV1_1): AlignedLog {
           trace,
           activeRecovery,
         );
+
+        // If Backspace / word-delete emptied the word right back to the Space
+        // of a space_word_start transposition (e.g. "govern work" typed as
+        // "govenrw or<BS><BS>work"), Monkeytype's actual word box is now at
+        // char 0 (not char 1) and the user is recovering that transposition.
+        const topAfterPop = buffer[buffer.length - 1];
+        if (topAfterPop?.spaceWordStartTrigger !== undefined && charIdx === 1) {
+          charIdx = 0;
+          const trig = topAfterPop.spaceWordStartTrigger;
+          const trigTrace = trace[trig.triggerTraceIndex];
+          if (
+            trigTrace?.errRecoveryMs === null &&
+            (activeRecovery === null ||
+              trig.triggerTargetPos <= activeRecovery.triggerTargetPos)
+          ) {
+            activeRecovery = trig;
+          }
+        }
       }
 
       pendingTranspose = null;
@@ -630,6 +649,7 @@ export function align(log: RawLogV1_1): AlignedLog {
     let error: ErrorKind | null = null;
     let pushToBuffer = true;
     let isNoOpSpace = false;
+    let spaceWordStartTrigger: ActiveRecovery | undefined;
 
     const currentPos = computeTargetPos(wordStarts, wordIdx, charIdx);
 
@@ -646,6 +666,17 @@ export function align(log: RawLogV1_1): AlignedLog {
       } else {
         expected = currentWord?.[charIdx] ?? null;
         charIdx += 1;
+        if (pendingTranspose.mode === "space_word_start") {
+          const firstTrace = trace[pendingTranspose.firstTraceIndex];
+          if (firstTrace !== undefined && firstTrace.targetPos !== null) {
+            spaceWordStartTrigger = {
+              triggerTraceIndex: pendingTranspose.firstTraceIndex,
+              triggerTime: firstTrace.t,
+              triggerTargetPos: firstTrace.targetPos,
+              triggerTransition: firstTrace.transition,
+            };
+          }
+        }
       }
       error = "transpose";
       completedTranspositions.push({
@@ -691,10 +722,32 @@ export function align(log: RawLogV1_1): AlignedLog {
         expected = null;
         error = null;
       } else if (wordIdx + 1 < targetWords.length) {
+        const nextWord = targetWords[wordIdx + 1];
         const nextRawChar = findNextCharEvent(events, i, deletedIndices, false);
+        const afterNextRaw =
+          nextRawChar !== null
+            ? findNextCharEvent(
+                events,
+                nextRawChar.index,
+                deletedIndices,
+                false,
+              )
+            : null;
+        // Guard same-char word boundaries (e.g. "which have" typed "whic have",
+        // or "see end" typed "se end"): if nextRawChar + afterNextRaw cleanly
+        // spell nextWord, Space omitted currentWord's last char rather than
+        // transposing with it.
+        const nextRawStartsNextWord =
+          nextWord !== undefined &&
+          currentWord[charIdx] === nextWord[0] &&
+          (nextWord.length === 1
+            ? afterNextRaw === null || afterNextRaw.event.key === " "
+            : nextWord[1] !== nextWord[0] &&
+              afterNextRaw?.event.key === nextWord[1]);
         const isWordEndSwap =
           charIdx === currentWord.length - 1 &&
-          nextRawChar?.event.key === currentWord[charIdx];
+          nextRawChar?.event.key === currentWord[charIdx] &&
+          !nextRawStartsNextWord;
 
         if (isWordEndSwap) {
           // Swapped last letter of word and trailing space (e.g., "th e" for "the ").
@@ -765,11 +818,32 @@ export function align(log: RawLogV1_1): AlignedLog {
       // Non-space character past end of current word where space was expected.
       const nextWord = targetWords[wordIdx + 1];
       const nextRawChar = findNextCharEvent(events, i, deletedIndices, false);
+      const afterSpaceRaw =
+        nextRawChar !== null
+          ? findNextCharEvent(events, nextRawChar.index, deletedIndices, false)
+          : null;
+      const afterAfterSpaceRaw =
+        afterSpaceRaw !== null
+          ? findNextCharEvent(
+              events,
+              afterSpaceRaw.index,
+              deletedIndices,
+              false,
+            )
+          : null;
+      const retypedNextWordImmediately =
+        nextWord !== undefined &&
+        afterSpaceRaw?.event.key === nextWord[0] &&
+        (nextWord.length === 1
+          ? afterAfterSpaceRaw === null || afterAfterSpaceRaw.event.key === " "
+          : nextWord[1] !== nextWord[0] &&
+            afterAfterSpaceRaw?.event.key === nextWord[1]);
       const isSpaceWordStartSwap =
         charIdx === currentWord.length &&
         nextWord !== undefined &&
         event.key === nextWord[0] &&
-        nextRawChar?.event.key === " ";
+        nextRawChar?.event.key === " " &&
+        !retypedNextWordImmediately;
 
       if (isSpaceWordStartSwap) {
         // Swapped inter-word space and first char of next word (e.g., "thee nd" for "the end").
@@ -914,7 +988,7 @@ export function align(log: RawLogV1_1): AlignedLog {
     trace.push(traceEntry);
 
     if (pushToBuffer) {
-      buffer.push({
+      const entry: BufferEntry = {
         traceIndex: i,
         key: event.key,
         isSpace,
@@ -924,7 +998,11 @@ export function align(log: RawLogV1_1): AlignedLog {
         transition,
         error,
         t: event.t,
-      });
+      };
+      if (spaceWordStartTrigger !== undefined) {
+        entry.spaceWordStartTrigger = spaceWordStartTrigger;
+      }
+      buffer.push(entry);
     }
 
     if (!isNoOpSpace) {

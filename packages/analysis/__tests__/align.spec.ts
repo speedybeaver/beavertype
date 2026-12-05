@@ -479,4 +479,76 @@ describe("align", () => {
     expect(wbSwap.trace[4]?.isWordBoundary).toBe(true);
     expect(wbSwap.trace[5]?.kind).toBe("other");
   });
+
+  it("recovers cleanly when backspacing to word start after a space_word_start transposition", () => {
+    // Target: "over work"
+    // User transposes ' ' and 'w' ("overw "), starts typing "or", sees red,
+    // backspaces twice back to Monkeytype's empty word-1 box, and retypes "work".
+    const events: KeyEventV1_1[] = [
+      { t: 0, d: 60, code: "KeyO", key: "o" },
+      { t: 50, d: 60, code: "KeyV", key: "v" },
+      { t: 100, d: 60, code: "KeyE", key: "e" },
+      { t: 150, d: 60, code: "KeyR", key: "r" },
+      { t: 210, d: 60, code: "KeyW", key: "w" }, // space_word_start first key (pos 4)
+      { t: 240, d: 60, code: "Space", key: " " }, // space_word_start second key (pos 5)
+      { t: 310, d: 60, code: "KeyO", key: "o" }, // typed into empty word 1 in Monkeytype
+      { t: 380, d: 60, code: "KeyR", key: "r" },
+      { t: 520, d: 50, code: "Backspace", key: "Backspace" },
+      { t: 600, d: 50, code: "Backspace", key: "Backspace" },
+      { t: 710, d: 60, code: "KeyW", key: "w" }, // clean recovery at word 1 char 0 (710 - 210 = 500ms)
+      { t: 760, d: 60, code: "KeyO", key: "o" },
+      { t: 810, d: 60, code: "KeyR", key: "r" },
+      { t: 860, d: 60, code: "KeyK", key: "k" },
+    ];
+    const aligned = align(makeTestLog({ target: "over work", events }));
+
+    expect(aligned.trace[4]?.error).toBe("transpose");
+    expect(aligned.trace[5]?.error).toBe("transpose");
+    expect(aligned.trace[4]?.errRecoveryMs).toBe(500);
+    expect(aligned.trace[10]?.error).toBeNull();
+    expect(aligned.trace[10]?.expected).toBe("w");
+    expect(aligned.trace[10]?.isRecovery).toBe(true);
+    expect(aligned.trace[11]?.error).toBeNull();
+    expect(aligned.trace[11]?.transition).toBe("wo");
+    expect(aligned.trace[11]?.isRecovery).toBe(false);
+    expect(aligned.trace[12]?.error).toBeNull();
+    expect(aligned.trace[13]?.error).toBeNull();
+    expect(aligned.summary.errorCount).toBe(2);
+  });
+
+  it("distinguishes same-char word-boundary skips from word_end_space transpositions and extra pre-space hits", () => {
+    // Case 1: "see end" typed "se end" -> single omission of 'e', NOT a transpose + phantom skip
+    const sameCharSkip = align(
+      makeTestLog({ target: "see end", events: typeEvents("se end", 55) }),
+    );
+    expect(sameCharSkip.trace[2]?.error).toBe("skip");
+    expect(sameCharSkip.trace[2]?.omittedChar).toBe("e");
+    expect(sameCharSkip.trace[2]?.transition).toBe("ee");
+    expect(sameCharSkip.trace[3]?.error).toBeNull();
+    expect(sameCharSkip.trace[3]?.expected).toBe("e");
+    expect(sameCharSkip.trace[3]?.wordIndex).toBe(1);
+    expect(sameCharSkip.trace[4]?.error).toBeNull();
+    expect(sameCharSkip.trace[5]?.error).toBeNull();
+    expect(sameCharSkip.summary.errorCount).toBe(1);
+
+    // Case 2: "get that" typed "ge tt" -> genuine word_end_space swap followed by 't' of "that"
+    const sameCharSwap = align(
+      makeTestLog({ target: "get that", events: typeEvents("ge tt", 55) }),
+    );
+    expect(sameCharSwap.trace[2]?.error).toBe("transpose");
+    expect(sameCharSwap.trace[3]?.error).toBe("transpose");
+    expect(sameCharSwap.trace[4]?.error).toBeNull();
+    expect(sameCharSwap.trace[4]?.expected).toBe("t");
+    expect(sameCharSwap.trace[4]?.wordIndex).toBe(1);
+
+    // Case 3: "the end" typed "thee end" -> extra 'e' before Space, NOT space_word_start + ins
+    const extraBeforeSpace = align(
+      makeTestLog({ target: "the end", events: typeEvents("thee end", 55) }),
+    );
+    expect(extraBeforeSpace.trace[3]?.error).toBe("extra");
+    expect(extraBeforeSpace.trace[4]?.error).toBeNull();
+    expect(extraBeforeSpace.trace[5]?.error).toBeNull();
+    expect(extraBeforeSpace.trace[5]?.expected).toBe("e");
+    expect(extraBeforeSpace.summary.errorCount).toBe(1);
+  });
 });

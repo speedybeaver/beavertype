@@ -219,4 +219,32 @@ describe("stats (windowed accumulation, pause filtering, merge, decay)", () => {
       estimatePollingQuantum([47.3, 51.8, 53.2, 58.6, 62.1, 65.9, 49.4]),
     ).toBe(0.1);
   });
+
+  it("excludes error keystrokes from per-transition rollover and flight kinematics", () => {
+    // User skips second 'e' of "see" and presses Space while still holding first 'e'
+    // (overlap = 80ms). That Space overlap must NOT pollute "ee" with a rollover!
+    const events: KeyEventV1_1[] = [
+      { t: 0, d: 60, code: "KeyS", key: "s" },
+      { t: 50, d: 160, code: "KeyE", key: "e" }, // held 160ms
+      { t: 130, d: 70, code: "Space", key: " " }, // skips 2nd 'e', overlap = 160 - 80 = 80ms
+      { t: 190, d: 60, code: "KeyI", key: "i" },
+      { t: 240, d: 60, code: "KeyT", key: "t" },
+    ];
+    const aligned = align(makeTestLog({ target: "see it", events }));
+    const stats = accumulate(aligned);
+    const week = toIsoWeekKey(aligned.startedAt);
+    const ee = stats.weeks[week]?.transitions["ee"];
+    const it = stats.weeks[week]?.transitions["it"];
+
+    expect(ee?.n).toBe(1);
+    expect(ee?.errs).toBe(1);
+    expect(ee?.nOmit).toBe(1);
+    expect(ee?.rolloverN).toBe(0);
+    expect(ee?.rolloverCount).toBe(0);
+    expect(ee?.flightN).toBe(0);
+    // Clean "it" transition after clean 'i' still records rollover/flight normally
+    expect(it?.rolloverN).toBe(1);
+    expect(it?.rolloverCount).toBe(1);
+    expect(it?.flightN).toBe(1);
+  });
 });

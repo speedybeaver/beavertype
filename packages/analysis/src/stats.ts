@@ -236,6 +236,7 @@ function accumulateSingleLog(
   }
 
   const transitions: Record<string, TransitionBucketStats> = {};
+  let prevWasCleanChar = false;
 
   for (const ks of aligned.trace) {
     if (ks.kind !== "modifier") {
@@ -249,9 +250,24 @@ function accumulateSingleLog(
       }
     }
 
-    if (ks.kind !== "char") {
+    if (ks.kind === "modifier") {
       continue;
     }
+
+    if (ks.kind !== "char") {
+      prevWasCleanChar = false;
+      continue;
+    }
+
+    // No-op char-0 spaces do not advance prevNonMod in align().
+    if (ks.targetPos === null && ks.error === null) {
+      continue;
+    }
+
+    const prevClean = prevWasCleanChar;
+    const isCurrentClean = ks.error === null && !ks.wasDeleted;
+    prevWasCleanChar = isCurrentClean;
+
     if (ks.transition === null || ks.ikiMs === null) {
       continue;
     }
@@ -287,16 +303,21 @@ function accumulateSingleLog(
       entry.nZeroIki += 1;
     }
 
-    if (ks.overlapMs !== null) {
-      entry.rolloverN += 1;
-      if (ks.overlapMs > 0) {
-        entry.rolloverCount += 1;
+    // Only measure physical rollover/flight on clean keystroke pairs so wrong
+    // keys (e.g. Space skipping a double-letter 'e') never fabricate rollovers
+    // for impossible same-key / SFB transitions.
+    if (ks.error === null && prevClean) {
+      if (ks.overlapMs !== null) {
+        entry.rolloverN += 1;
+        if (ks.overlapMs > 0) {
+          entry.rolloverCount += 1;
+        }
       }
-    }
 
-    if (ks.flightMs !== null) {
-      entry.flightN += 1;
-      entry.sumFlightMs += ks.flightMs;
+      if (ks.flightMs !== null) {
+        entry.flightN += 1;
+        entry.sumFlightMs += ks.flightMs;
+      }
     }
 
     if (ks.error !== null) {
