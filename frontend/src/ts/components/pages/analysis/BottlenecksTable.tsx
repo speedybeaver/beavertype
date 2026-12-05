@@ -3,6 +3,7 @@ import type {
   BottleneckItem,
   CollapsedTransitionStats,
   ConfidenceLevel,
+  PrimaryCause,
 } from "@monkeytype/analysis";
 
 import { createMemo, createSignal, For, JSXElement, Show } from "solid-js";
@@ -12,13 +13,15 @@ import { Button } from "../../common/Button";
 
 type BottleneckScopeFilter = "all" | "intra" | "boundary";
 
-type BottlenecksTableProps = {
+export type BottlenecksTableProps = {
   bottlenecks: BottleneckItem[];
   collapsedTransitions: Record<string, CollapsedTransitionStats>;
   usingGoalWordlist: boolean;
   hasAnyLogsOverall: boolean;
   isGoalFiltered: boolean;
   onShowAllLogs: () => void;
+  onReplayFeature?: (feature: string) => void;
+  replayingFeature?: string | null;
 };
 
 function formatBioClass(bio: BiomechanicalClass): string {
@@ -35,6 +38,38 @@ function formatBioClass(bio: BiomechanicalClass): string {
       return "OTH";
     default:
       return "OTH";
+  }
+}
+
+export function formatPrimaryCause(cause: PrimaryCause | undefined): string {
+  switch (cause) {
+    case "hop":
+      return "Same-finger hop";
+    case "rollover_race":
+      return "Rollover race";
+    case "upstream_drag":
+      return "Upstream drag";
+    case "boundary_race":
+      return "Word-boundary race";
+    case "skip":
+      return "Light tap / skip";
+    case "hesitation":
+    default:
+      return "Hesitation";
+  }
+}
+
+function primaryCauseBadgeClass(cause: PrimaryCause | undefined): string {
+  switch (cause) {
+    case "hop":
+    case "rollover_race":
+    case "upstream_drag":
+    case "boundary_race":
+    case "skip":
+      return "bg-error/15 text-error";
+    case "hesitation":
+    default:
+      return "bg-bg text-sub";
   }
 }
 
@@ -144,6 +179,7 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
             <thead>
               <tr class="border-b border-bg text-sub">
                 <th class="px-2 py-2 font-medium">Transition</th>
+                <th class="px-2 py-2 font-medium">Cause</th>
                 <th class="px-2 py-2 font-medium">Class</th>
                 <th class="px-2 py-2 text-right font-medium">
                   Mean IKI vs Ceiling
@@ -154,6 +190,7 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                 </th>
                 <th class="px-2 py-2 text-right font-medium">Est. WPM Gain</th>
                 <th class="px-2 py-2 text-right font-medium">Samples</th>
+                <th class="px-2 py-2 text-right font-medium">Replay</th>
               </tr>
             </thead>
             <tbody>
@@ -161,20 +198,44 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                 {(item) => {
                   const collapsed = (): CollapsedTransitionStats | undefined =>
                     props.collapsedTransitions[item.transition];
+                  const isChunk = (): boolean => item.featureKind === "chunk";
                   const omitCount = (): number =>
                     Math.round(collapsed()?.nOmit ?? 0);
                   const transCount = (): number =>
                     Math.round(collapsed()?.nTrans ?? 0);
                   const rawErrs = (): number => collapsed()?.rawErrs ?? 0;
+                  const isReplaying = (): boolean =>
+                    props.replayingFeature === item.transition;
 
                   return (
                     <tr class="border-b border-bg/60 transition-colors hover:bg-bg/50">
-                      <td class="px-2 py-2 font-mono text-sm font-semibold text-text">
-                        <span class="rounded bg-bg px-2 py-0.5">
-                          {item.transition}
+                      <td class="px-2 py-2 font-mono text-sm font-semibold whitespace-nowrap text-text">
+                        <div class="flex items-center gap-1.5">
+                          <span class="rounded bg-bg px-2 py-0.5">
+                            {item.transition}
+                          </span>
+                          <Show when={isChunk()}>
+                            <span
+                              data-feature-kind="chunk"
+                              class="rounded bg-main/15 px-1.5 py-0.5 font-sans text-[0.65rem] font-medium text-main"
+                            >
+                              chunk
+                            </span>
+                          </Show>
+                        </div>
+                      </td>
+                      <td class="px-2 py-2 whitespace-nowrap">
+                        <span
+                          data-primary-cause={item.primaryCause ?? "hesitation"}
+                          class={cn(
+                            "rounded px-1.5 py-0.5 text-[0.7rem] font-medium",
+                            primaryCauseBadgeClass(item.primaryCause),
+                          )}
+                        >
+                          {formatPrimaryCause(item.primaryCause)}
                         </span>
                       </td>
-                      <td class="px-2 py-2">
+                      <td class="px-2 py-2 whitespace-nowrap">
                         <div class="flex items-center gap-1.5">
                           <span
                             class={cn(
@@ -197,7 +258,7 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                           </span>
                         </div>
                       </td>
-                      <td class="px-2 py-2 text-right font-mono">
+                      <td class="px-2 py-2 text-right font-mono whitespace-nowrap">
                         <div class="text-text">
                           {item.meanIkiMs.toFixed(1)}{" "}
                           <span class="text-sub">
@@ -205,10 +266,17 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                           </span>
                         </div>
                         <div class="text-[0.65rem] text-sub">
-                          slack +{item.slackMs.toFixed(1)} ms
+                          <Show
+                            when={isChunk()}
+                            fallback={<>slack +{item.slackMs.toFixed(1)} ms</>}
+                          >
+                            super-add +
+                            {(item.superAdditiveMs ?? item.slackMs).toFixed(1)}{" "}
+                            ms
+                          </Show>
                         </div>
                       </td>
-                      <td class="px-2 py-2 text-right font-mono">
+                      <td class="px-2 py-2 text-right font-mono whitespace-nowrap">
                         <div class="text-text">
                           {item.rolloverRatio !== null
                             ? `${(item.rolloverRatio * 100).toFixed(0)}%`
@@ -217,26 +285,44 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                         <div class="text-[0.65rem] text-sub">
                           {item.meanFlightMs !== null
                             ? `flt ${item.meanFlightMs.toFixed(1)} ms`
-                            : "no hold"}
+                            : isChunk()
+                              ? "3-char chunk"
+                              : "no hold"}
                         </div>
                       </td>
-                      <td class="px-2 py-2 text-right font-mono">
+                      <td class="px-2 py-2 text-right font-mono whitespace-nowrap">
                         <div
                           class={cn(
                             item.errorRate > 0 ? "text-error" : "text-sub",
                           )}
                         >
-                          {(item.errorRate * 100).toFixed(1)}% ({rawErrs()})
+                          {(item.errorRate * 100).toFixed(1)}%
+                          <Show when={!isChunk()}> ({rawErrs()})</Show>
                         </div>
                         <div class="text-[0.65rem] text-sub">
-                          {omitCount()} omit · {transCount()} trans
-                          <Show when={item.meanRecoveryMs > 0}>
-                            {" "}
-                            · {Math.round(item.meanRecoveryMs)} ms rec
+                          <Show
+                            when={!isChunk()}
+                            fallback={
+                              <Show
+                                when={
+                                  item.unrecoveredErrs !== undefined &&
+                                  item.unrecoveredErrs > 0
+                                }
+                                fallback="super-additive pace"
+                              >
+                                {Math.round(item.unrecoveredErrs ?? 0)} unrec
+                              </Show>
+                            }
+                          >
+                            {omitCount()} omit · {transCount()} trans
+                            <Show when={item.meanRecoveryMs > 0}>
+                              {" "}
+                              · {Math.round(item.meanRecoveryMs)} ms rec
+                            </Show>
                           </Show>
                         </div>
                       </td>
-                      <td class="px-2 py-2 text-right font-mono">
+                      <td class="px-2 py-2 text-right font-mono whitespace-nowrap">
                         <div class="font-semibold text-main">
                           +{item.estimatedWpmGain.toFixed(2)} WPM
                         </div>
@@ -245,7 +331,7 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                           {item.wpmGainHigh.toFixed(2)}]
                         </div>
                       </td>
-                      <td class="px-2 py-2 text-right">
+                      <td class="px-2 py-2 text-right whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1.5">
                           <span class="font-mono text-text">{item.rawN}</span>
                           <span
@@ -257,6 +343,22 @@ export function BottlenecksTable(props: BottlenecksTableProps): JSXElement {
                             {item.confidence}
                           </span>
                         </div>
+                      </td>
+                      <td class="px-2 py-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={isReplaying()}
+                          aria-label={`0.3x replay for ${item.transition}`}
+                          class={cn(
+                            "cursor-pointer rounded bg-bg px-2 py-1 font-mono text-[0.7rem] text-main transition-colors hover:bg-main hover:text-bg",
+                            isReplaying() && "pointer-events-none opacity-50",
+                          )}
+                          onClick={() =>
+                            props.onReplayFeature?.(item.transition)
+                          }
+                        >
+                          {isReplaying() ? "Loading…" : "▶ 0.3x Replay"}
+                        </button>
                       </td>
                     </tr>
                   );

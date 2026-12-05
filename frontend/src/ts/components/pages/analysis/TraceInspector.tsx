@@ -1,8 +1,11 @@
 import {
   align,
+  extractWordCutsceneClip,
   formatTransitionChar,
   type AlignedKeystroke,
   type AlignedLog,
+  type CutsceneClip,
+  type EmpiricalFingerGraph,
   type KeyEventV1_1,
   type RawLogV1_1,
 } from "@monkeytype/analysis";
@@ -25,6 +28,8 @@ type TraceInspectorProps = {
   filter: LogFilter;
   onFilterChange: (filter: LogFilter) => void;
   onPageChange: (page: number) => void;
+  fingerGraph?: EmpiricalFingerGraph | null;
+  onReplayClip?: (clip: CutsceneClip) => void;
 };
 
 type TraceRowFilter = "all" | "errors" | "chars";
@@ -100,6 +105,29 @@ export function TraceInspector(props: TraceInspectorProps): JSXElement {
     if (a === null) return [];
     return computeActiveModifiersByIndex(a.trace);
   });
+
+  const attemptedWordIndices = createMemo<Set<number>>(() => {
+    const a = aligned();
+    const out = new Set<number>();
+    if (a === null) return out;
+    for (const ks of a.trace) {
+      if (ks.kind !== "modifier" && ks.wordIndex !== null) {
+        out.add(ks.wordIndex);
+      }
+    }
+    return out;
+  });
+
+  const handleReplayWord = (log: RawLogV1_1, wordIdx: number): void => {
+    const clip = extractWordCutsceneClip(
+      log,
+      wordIdx,
+      props.fingerGraph ?? null,
+    );
+    if (clip !== null) {
+      props.onReplayClip?.(clip);
+    }
+  };
 
   const filteredTrace = createMemo(() => {
     const a = aligned();
@@ -450,9 +478,51 @@ export function TraceInspector(props: TraceInspectorProps): JSXElement {
                 </div>
               </div>
 
-              <div class="rounded bg-sub-alt px-3 py-2 font-mono text-xs text-sub">
-                <span class="mr-2 text-text">target:</span>
-                <span class="break-all">{log().target}</span>
+              <div class="flex flex-wrap items-center gap-1.5 rounded bg-sub-alt px-3 py-2 font-mono text-xs text-sub">
+                <span class="mr-1 text-text">
+                  target
+                  <Show when={props.onReplayClip !== undefined}>
+                    {" "}
+                    <span class="font-sans text-[0.7rem] text-sub">
+                      (click a word for 0.3x replay)
+                    </span>
+                  </Show>
+                  :
+                </span>
+                <For each={log().target.split(" ")}>
+                  {(word, wordIdx) => {
+                    const isAttempted = (): boolean =>
+                      attemptedWordIndices().has(wordIdx());
+                    return (
+                      <Show
+                        when={isAttempted() && props.onReplayClip !== undefined}
+                        fallback={
+                          <span
+                            class={cn(
+                              "px-1 py-0.5",
+                              !isAttempted() && "opacity-45",
+                            )}
+                          >
+                            {word}
+                          </span>
+                        }
+                      >
+                        <button
+                          type="button"
+                          data-trace-word-index={wordIdx()}
+                          title={`Watch 0.3x keycap replay for "${word}"`}
+                          class="inline-flex cursor-pointer items-center gap-1 rounded bg-bg px-1.5 py-0.5 text-text transition-colors hover:bg-main hover:text-bg"
+                          onClick={() => handleReplayWord(log(), wordIdx())}
+                        >
+                          <span>{word}</span>
+                          <span class="text-[0.62rem] opacity-75">
+                            &#9654; 0.3x
+                          </span>
+                        </button>
+                      </Show>
+                    );
+                  }}
+                </For>
               </div>
 
               <Show when={showRawJson()}>

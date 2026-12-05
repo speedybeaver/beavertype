@@ -2,8 +2,14 @@ import type { Language } from "@monkeytype/schemas/languages";
 
 import {
   attribute,
+  buildEmpiricalFingerGraph,
   collapseWindowedStats,
   createEmptyStats,
+  DEFAULT_CUTSCENE_MAX_LOGS,
+  extractCutsceneClip,
+  resolveKeyLabels,
+  type CutsceneClip,
+  type EmpiricalFingerGraph,
   type OverallDiagnostics,
   type RawLogV1_1,
   type WindowedStats,
@@ -15,6 +21,7 @@ import {
   createSignal,
   JSXElement,
   onMount,
+  Show,
 } from "solid-js";
 
 import {
@@ -39,7 +46,12 @@ import { AdaptiveXRayPanel } from "./AdaptiveXRayPanel";
 import { BottlenecksTable } from "./BottlenecksTable";
 import { CloudSyncBar } from "./CloudSyncBar";
 import { CloudSyncConsentBanner } from "./CloudSyncConsentBanner";
+import {
+  EmpiricalHandMap,
+  hasEnoughFingerGraphSamples,
+} from "./EmpiricalHandMap";
 import { GoalBar } from "./GoalBar";
+import { KeycapCutsceneModal } from "./KeycapCutsceneModal";
 import { LocalDataBar } from "./LocalDataBar";
 import { SummaryStrip } from "./SummaryStrip";
 import { TraceInspector } from "./TraceInspector";
@@ -67,6 +79,13 @@ export function AnalysisPage(): JSXElement {
   const [logFilter, setLogFilter] = createSignal<LogFilter>("all");
   const [logPage, setLogPage] = createSignal(0);
   const [manualTick, setManualTick] = createSignal(0);
+  const [activeCutscene, setActiveCutscene] = createSignal<CutsceneClip | null>(
+    null,
+  );
+  const [replayingFeature, setReplayingFeature] = createSignal<string | null>(
+    null,
+  );
+  const [replayNotice, setReplayNotice] = createSignal<string | null>(null);
 
   const refreshKey = createMemo(() => ({
     rev: getAnalysisStorageRevision(),
@@ -152,6 +171,41 @@ export function AnalysisPage(): JSXElement {
     );
   });
 
+  const keyLabels = createMemo(() => resolveKeyLabels(cachedStats()));
+
+  const fingerGraph = createMemo<EmpiricalFingerGraph>(() =>
+    buildEmpiricalFingerGraph(collapsedStats().codePairs, {
+      diagnostics: diagnostics(),
+    }),
+  );
+
+  const hasEnoughHandMapData = createMemo(() =>
+    hasEnoughFingerGraphSamples(collapsedStats().codePairs),
+  );
+
+  // Lazy cutscene extraction on user click only (never on mount).
+  const handleReplayFeature = async (feature: string): Promise<void> => {
+    setReplayingFeature(feature);
+    setReplayNotice(null);
+    try {
+      const { logs } = await analysisStorage.listLogs({
+        goalId: getActiveGoalId(),
+        offset: 0,
+        limit: DEFAULT_CUTSCENE_MAX_LOGS,
+      });
+      const clip = extractCutsceneClip(logs, feature, fingerGraph(), {
+        maxLogsToScan: DEFAULT_CUTSCENE_MAX_LOGS,
+      });
+      if (clip !== null) {
+        setActiveCutscene(clip);
+      } else {
+        setReplayNotice(`No recent local clip found for "${feature}".`);
+      }
+    } finally {
+      setReplayingFeature(null);
+    }
+  };
+
   const triggerReload = (): void => {
     setManualTick((n) => n + 1);
   };
@@ -188,6 +242,31 @@ export function AnalysisPage(): JSXElement {
         latestLog={logsPageData().logs[0] ?? null}
       />
 
+      <EmpiricalHandMap
+        graph={fingerGraph()}
+        keyLabels={keyLabels()}
+        hasEnoughData={hasEnoughHandMapData()}
+        onReplayPair={(feature) => void handleReplayFeature(feature)}
+      />
+
+      <Show when={replayNotice()}>
+        {(notice) => (
+          <div
+            role="status"
+            class="flex items-center justify-between gap-2 rounded bg-sub-alt px-3 py-2 text-xs text-sub"
+          >
+            <span>{notice()}</span>
+            <button
+              type="button"
+              class="cursor-pointer text-sub hover:text-text"
+              onClick={() => setReplayNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
+
       <BottlenecksTable
         bottlenecks={diagnostics().bottlenecks}
         collapsedTransitions={collapsedStats().transitions}
@@ -197,6 +276,8 @@ export function AnalysisPage(): JSXElement {
         hasAnyLogsOverall={summary().totalLogs > 0}
         isGoalFiltered={getActiveGoalId() !== null}
         onShowAllLogs={() => setActiveGoalId(null)}
+        onReplayFeature={(feature) => void handleReplayFeature(feature)}
+        replayingFeature={replayingFeature()}
       />
 
       <TraceInspector
@@ -207,11 +288,24 @@ export function AnalysisPage(): JSXElement {
         filter={logFilter()}
         onFilterChange={setLogFilter}
         onPageChange={setLogPage}
+        fingerGraph={fingerGraph()}
+        onReplayClip={(clip) => {
+          setReplayNotice(null);
+          setActiveCutscene(clip);
+        }}
       />
 
       <CloudSyncBar onDataChanged={triggerReload} />
 
       <LocalDataBar summary={summary()} onDataChanged={triggerReload} />
+
+      <KeycapCutsceneModal
+        clip={activeCutscene()}
+        keyLabels={keyLabels()}
+        keyToClique={fingerGraph().keyToClique}
+        cliques={fingerGraph().cliques}
+        onClose={() => setActiveCutscene(null)}
+      />
     </div>
   );
 }
