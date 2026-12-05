@@ -27,6 +27,16 @@ export {
   type ResolveSessionInput,
 } from "./session";
 export {
+  CNS_FATIGUE_ABORT_STREAK,
+  evaluateCnsFatigue,
+  evaluateGoldilocks,
+  type AdaptiveRunRecord,
+  type CnsFatigueReason,
+  type CnsFatigueResult,
+  type GoldilocksReason,
+  type GoldilocksResult,
+} from "./goldilocks";
+export {
   evaluateMilestones,
   type Milestone,
   type MilestoneBaseline,

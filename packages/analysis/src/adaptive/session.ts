@@ -9,6 +9,11 @@ import {
   type AdaptiveTarget,
   type Rng,
 } from "./policy";
+import {
+  evaluateCnsFatigue,
+  evaluateGoldilocks,
+  type AdaptiveRunRecord,
+} from "./goldilocks";
 import { selectTargets, type WordlistIndex } from "./wordlist";
 
 /** Locked per-goal run parameters; Tab restarts re-sample words with the same lock. */
@@ -25,6 +30,8 @@ export type AdaptiveSessionState = {
   goalKey: string | null;
   lock: AdaptiveLock | null;
   lastActivityAt: number;
+  /** Consecutive aborts under the current lock (missing = 0). */
+  abortStreak?: number;
 };
 
 export const INITIAL_ADAPTIVE_SESSION: Readonly<AdaptiveSessionState> =
@@ -50,12 +57,19 @@ export type ResolveSessionInput = {
   policy?: AdaptivePolicyConfig;
   rng?: Rng;
   excludedTargets?: ReadonlySet<string>;
+  /** Recent finished runs for this goal (oldest -> newest) for Goldilocks pacing of fresh locks. */
+  recentRuns?: readonly AdaptiveRunRecord[];
+  /** This session's finished runs (oldest -> newest); CNS fatigue backs `p` off. */
+  sessionRuns?: readonly AdaptiveRunRecord[];
 };
 
 /**
  * Returns the active lock for the next test (new or restarted). Keeps the
  * existing lock for the same goal unless the session idled out; rolls a fresh
- * one otherwise. Call on every test start, including Tab restarts.
+ * one otherwise. An "adaptive" lock that hits goldilocksMaxAbortStreak
+ * consecutive aborts re-rolls fresh targets at goldilocksBackoffP and stays
+ * "adaptive" (an abort streak never turns into a "probe").
+ * Call on every test start, including Tab restarts.
  */
 export function resolveSession(
   state: AdaptiveSessionState,
@@ -66,11 +80,49 @@ export function resolveSession(
     state.lock !== null &&
     state.goalKey === input.goalKey &&
     input.now - state.lastActivityAt < policy.sessionIdleMs;
-  const lock =
-    stillLocked && state.lock !== null ? state.lock : rollLock(input, policy);
+  let abortStreak = stillLocked ? (state.abortStreak ?? 0) : 0;
+  let lock: AdaptiveLock;
+  if (!stillLocked || state.lock === null) {
+    lock = rollLock(input, policy);
+  } else if (
+    state.lock.kind === "adaptive" &&
+    abortStreak >= policy.goldilocksMaxAbortStreak
+  ) {
+    lock = rerollAfterAbortStreak(state.lock, input, policy);
+    abortStreak = 0;
+  } else {
+    lock = state.lock;
+  }
   return {
-    state: { goalKey: input.goalKey, lock, lastActivityAt: input.now },
+    state: {
+      goalKey: input.goalKey,
+      lock,
+      lastActivityAt: input.now,
+      abortStreak,
+    },
     lock,
+  };
+}
+
+function rerollAfterAbortStreak(
+  current: AdaptiveLock,
+  input: ResolveSessionInput,
+  policy: AdaptivePolicyConfig,
+): AdaptiveLock {
+  const rng = input.rng ?? Math.random;
+  const excluded = new Set(input.excludedTargets);
+  for (const t of current.targets) excluded.add(t.transition);
+  let targets = selectTargets(input.diagnostics, input.index, {
+    policy,
+    rng,
+    excludedTargets: excluded,
+  });
+  if (targets.length === 0) targets = current.targets;
+  return {
+    kind: "adaptive",
+    p: Math.min(policy.adaptiveWordProbability, policy.goldilocksBackoffP),
+    policyVersion: policy.policyVersion,
+    targets,
   };
 }
 
@@ -95,20 +147,28 @@ function rollLock(
     excludedTargets: input.excludedTargets,
   });
   if (targets.length === 0) return probe;
+  let p = evaluateGoldilocks(input.recentRuns ?? [], policy).effectiveP;
+  if (evaluateCnsFatigue(input.sessionRuns ?? [], policy).fatigued) {
+    p = Math.min(p, policy.goldilocksBackoffP);
+  }
   return {
     kind: "adaptive",
-    p: policy.adaptiveWordProbability,
+    p,
     policyVersion: policy.policyVersion,
     targets,
   };
 }
 
-/** Aborted test (Tab/Esc restart): keeps the lock so aborts can't re-roll the run kind. */
+/** Aborted test (Tab/Esc restart): keeps the lock so aborts can't re-roll the run kind; counts the abort streak. */
 export function onTestAborted(
   state: AdaptiveSessionState,
   now: number,
 ): AdaptiveSessionState {
-  return { ...state, lastActivityAt: now };
+  return {
+    ...state,
+    lastActivityAt: now,
+    abortStreak: (state.abortStreak ?? 0) + 1,
+  };
 }
 
 /** Completed test: unlocks so the next start rolls a fresh lock. */
@@ -116,7 +176,7 @@ export function onTestCompleted(
   state: AdaptiveSessionState,
   now: number,
 ): AdaptiveSessionState {
-  return { ...state, lock: null, lastActivityAt: now };
+  return { ...state, lock: null, lastActivityAt: now, abortStreak: 0 };
 }
 
 /** Metadata to stamp on RawLogV1_1.adaptive for a run under `lock`. */

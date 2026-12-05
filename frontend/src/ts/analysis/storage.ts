@@ -2,6 +2,7 @@ import {
   accumulate,
   align,
   createEmptyStats,
+  STATS_SCHEMA_VERSION,
   validateRawLogV1_1,
   type RawLogV1_1,
   type WindowedStats,
@@ -12,7 +13,8 @@ import type { LocalGoal } from "./goals";
 
 export const ANALYSIS_DB_NAME = "beavertype-analysis";
 export const ANALYSIS_DB_VERSION = 2;
-export const STATS_CACHE_VERSION = 1;
+/** Mismatched caches are re-accumulated from IndexedDB logs. */
+export const STATS_CACHE_VERSION = STATS_SCHEMA_VERSION;
 export const ALL_STATS_SCOPE = "all";
 
 export function goalStatsScope(goalId: string): string {

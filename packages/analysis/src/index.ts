@@ -8,12 +8,16 @@ export type {
   AttributeOptions,
   BiomechanicalClass,
   BottleneckItem,
+  ChunkBucketStats,
   ClassificationSource,
+  CodePairBucketStats,
+  CollapsedChunkStats,
   CollapsedStats,
   CollapsedTransitionStats,
   CollapseOptions,
   ConfidenceLevel,
   ErrorKind,
+  FeatureKind,
   GoalKind,
   GoalSpec,
   KeyEventV1_1,
@@ -21,8 +25,10 @@ export type {
   LogSettingsV1_1,
   LogSource,
   OverallDiagnostics,
+  PeerFrontierPrior,
   Platform,
   PollingQuantumCandidate,
+  PrimaryCause,
   RawLogV1_1,
   TransitionBucketStats,
   TransposeCause,
@@ -47,6 +53,7 @@ export {
 } from "./align";
 export {
   accumulate,
+  chunkKeyAt,
   collapseWindowedStats,
   computePauseCutoffMs,
   createEmptyStats,
@@ -57,14 +64,48 @@ export {
   DEFAULT_PAUSE_CUTOFF_MULTIPLE,
   isoWeekDiff,
   mergeStats,
+  SLOW_BRIDGE_IKI_MULTIPLE,
+  STATS_SCHEMA_VERSION,
   toIsoWeekKey,
+  wordChunks,
 } from "./stats";
 export {
   attribute,
   classifyTransition,
   computeWordlistFrequencies,
   DEFAULT_MIN_EMPIRICAL_SAMPLES,
+  imputeRecoveryMs,
   inferEmpiricalBiomechanicalClass,
 } from "./attribute";
+export {
+  ANSI_KEY_GEOMETRY,
+  physicalKeyDistance,
+  resolveKeyLabels,
+  type KeyGeometry,
+} from "./keyboard";
+export {
+  buildEmpiricalFingerGraph,
+  COLLISION_MAX_KEY_DISTANCE,
+  COLLISION_MAX_P_ROLL,
+  COLLISION_MIN_FLIGHT_MS,
+  FINGER_GRAPH_HIGH_CONFIDENCE_SAMPLES,
+  FINGER_GRAPH_MIN_SAMPLES,
+  PROVEN_ROLL_MIN_P_ROLL,
+  type DirectionalCollision,
+  type EmpiricalFingerGraph,
+  type FingerClique,
+  type FingerCollision,
+  type FingerGraphConfidence,
+  type FingerGraphOptions,
+} from "./fingerGraph";
+export {
+  DEFAULT_CUTSCENE_MAX_LOGS,
+  extractCutsceneClip,
+  extractWordCutsceneClip,
+  type CutsceneClip,
+  type CutsceneComparison,
+  type CutsceneKeyEvent,
+  type CutsceneOptions,
+} from "./cutscene";
 export { estimatePollingQuantum } from "./math";
 export * from "./adaptive";

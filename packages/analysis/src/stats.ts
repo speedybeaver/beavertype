@@ -1,5 +1,8 @@
 import type {
   AccumulateOptions,
+  ChunkBucketStats,
+  CodePairBucketStats,
+  CollapsedChunkStats,
   AlignedLog,
   CollapsedStats,
   CollapsedTransitionStats,
@@ -15,6 +18,15 @@ import {
   POLLING_QUANTUM_CANDIDATES,
   recordPollingSample,
 } from "./math";
+import { formatTransitionChar } from "./align";
+
+/**
+ * Bump when accumulate() gains fields: caches built with an older version should
+ * be re-accumulated from raw logs. 2 = Draft 2 (codePairs, codeToKey, chunks, unrecoveredErrs).
+ */
+export const STATS_SCHEMA_VERSION = 2;
+/** Omission bridge IKI at/above this multiple of the log median IKI counts as a light-tap skip. */
+export const SLOW_BRIDGE_IKI_MULTIPLE = 1.65;
 
 export const DEFAULT_PAUSE_CUTOFF_MULTIPLE = 2.5;
 export const DEFAULT_PAUSE_CUTOFF_FLOOR_MS = 250;
@@ -100,44 +112,58 @@ function createEmptyTransitionStats(
     errRecoveryMs: 0,
     errRecoveryN: 0,
     isWordBoundary,
+    unrecoveredErrs: 0,
+    nTransALate: 0,
+    nOmitSlowBridge: 0,
   };
 }
 
-function cloneTransitionStats(
-  src: TransitionBucketStats,
-): TransitionBucketStats {
-  return { ...src };
-}
-
-function cloneRunMeta(src: WeekRunMeta): WeekRunMeta {
+function createEmptyChunkStats(): ChunkBucketStats {
   return {
-    ...src,
-    pollingQuantumHits: { ...src.pollingQuantumHits },
+    n: 0,
+    cleanN: 0,
+    sumDurationMs: 0,
+    errs: 0,
+    errRecoveryMs: 0,
+    errRecoveryN: 0,
+    unrecoveredErrs: 0,
   };
 }
 
-function mergeTransitionStats(
-  a: TransitionBucketStats,
-  b: TransitionBucketStats,
-): TransitionBucketStats {
-  return {
-    n: a.n + b.n,
-    nZeroIki: a.nZeroIki + b.nZeroIki,
-    ikiLogN: a.ikiLogN + b.ikiLogN,
-    sumLogIki: a.sumLogIki + b.sumLogIki,
-    sumLogIki2: a.sumLogIki2 + b.sumLogIki2,
-    sumIkiMs: a.sumIkiMs + b.sumIkiMs,
-    rolloverCount: a.rolloverCount + b.rolloverCount,
-    rolloverN: a.rolloverN + b.rolloverN,
-    sumFlightMs: a.sumFlightMs + b.sumFlightMs,
-    flightN: a.flightN + b.flightN,
-    errs: a.errs + b.errs,
-    nTrans: a.nTrans + b.nTrans,
-    nOmit: a.nOmit + b.nOmit,
-    errRecoveryMs: a.errRecoveryMs + b.errRecoveryMs,
-    errRecoveryN: a.errRecoveryN + b.errRecoveryN,
-    isWordBoundary: a.isWordBoundary || b.isWordBoundary,
-  };
+type NumericRecord = Record<string, number | boolean>;
+
+/**
+ * Adds src * weight into acc field by field (numbers summed, booleans OR'd).
+ * Fields missing on either side count as 0, so old buckets stay mergeable.
+ */
+function addScaled<T extends object>(acc: T, src: T, weight = 1): T {
+  const a = acc as NumericRecord;
+  for (const [key, val] of Object.entries(src as NumericRecord)) {
+    if (typeof val === "number") {
+      a[key] = ((a[key] as number | undefined) ?? 0) + val * weight;
+    } else if (typeof val === "boolean") {
+      a[key] = a[key] === true || val;
+    }
+  }
+  return acc;
+}
+
+/** Merges two records of numeric-field objects into a fresh record (keys sorted). */
+function mergeRecords<T extends object>(
+  a: Record<string, T> | undefined,
+  b: Record<string, T> | undefined,
+): Record<string, T> {
+  const out: Record<string, T> = {};
+  const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+  for (const key of Array.from(keys).sort()) {
+    const acc = {} as T;
+    const va = a?.[key];
+    const vb = b?.[key];
+    if (va !== undefined) addScaled(acc, va);
+    if (vb !== undefined) addScaled(acc, vb);
+    out[key] = acc;
+  }
+  return out;
 }
 
 function mergeRunMeta(a: WeekRunMeta, b: WeekRunMeta): WeekRunMeta {
@@ -161,26 +187,47 @@ function mergeRunMeta(a: WeekRunMeta, b: WeekRunMeta): WeekRunMeta {
 }
 
 function mergeWeekBucket(a: WeekBucket, b: WeekBucket): WeekBucket {
-  const keys = Array.from(
-    new Set([...Object.keys(a.transitions), ...Object.keys(b.transitions)]),
-  ).sort();
-  const transitions: Record<string, TransitionBucketStats> = {};
-  for (const key of keys) {
-    const ta = a.transitions[key];
-    const tb = b.transitions[key];
-    if (ta !== undefined && tb !== undefined) {
-      transitions[key] = mergeTransitionStats(ta, tb);
-    } else if (ta !== undefined) {
-      transitions[key] = cloneTransitionStats(ta);
-    } else if (tb !== undefined) {
-      transitions[key] = cloneTransitionStats(tb);
-    }
-  }
-  return {
+  const out: WeekBucket = {
     week: a.week,
     meta: mergeRunMeta(a.meta, b.meta),
-    transitions,
+    transitions: mergeRecords(a.transitions, b.transitions),
   };
+  // Draft 2 fields stay absent when both sides predate them (old caches round-trip unchanged).
+  if (a.codePairs !== undefined || b.codePairs !== undefined) {
+    out.codePairs = mergeRecords(a.codePairs, b.codePairs);
+  }
+  if (a.codeToKey !== undefined || b.codeToKey !== undefined) {
+    out.codeToKey = mergeRecords(a.codeToKey, b.codeToKey);
+  }
+  if (a.chunks !== undefined || b.chunks !== undefined) {
+    out.chunks = mergeRecords(a.chunks, b.chunks);
+  }
+  return out;
+}
+
+/**
+ * Single-word 3-char chunk ending at target position `pos` ("abc", "␣ab", "ab␣"),
+ * or null for cross-word ("a␣b"), single-letter-word ("␣a␣") or out-of-range windows.
+ */
+export function chunkKeyAt(target: string, pos: number): string | null {
+  if (pos < 2 || pos >= target.length) return null;
+  const a = target.charAt(pos - 2);
+  const b = target.charAt(pos - 1);
+  const c = target.charAt(pos);
+  if (b === " " || (a === " " && c === " ")) return null;
+  return formatTransitionChar(a) + b + formatTransitionChar(c);
+}
+
+/** Single-word 3-char chunks a word contributes ("abc", "␣ab", "ab␣"; duplicates kept). */
+export function wordChunks(word: string): string[] {
+  // UTF-16 indexing, matching align.ts's per-character target walk
+  const padded = ` ${word} `;
+  const out: string[] = [];
+  for (let pos = 2; pos < padded.length; pos += 1) {
+    const key = chunkKeyAt(padded, pos);
+    if (key !== null) out.push(key);
+  }
+  return out;
 }
 
 /** Creates an empty WindowedStats container. */
@@ -236,7 +283,16 @@ function accumulateSingleLog(
   }
 
   const transitions: Record<string, TransitionBucketStats> = {};
+  const codePairs: Record<string, CodePairBucketStats> = {};
+  const codeToKey: Record<string, Record<string, number>> = {};
+  const chunks: Record<string, ChunkBucketStats> = {};
+  const slowBridgeMs =
+    aligned.summary.medianIkiMs !== null
+      ? aligned.summary.medianIkiMs * SLOW_BRIDGE_IKI_MULTIPLE
+      : Infinity;
   let prevWasCleanChar = false;
+  // Last <= 2 contiguous clean (non-recovery) chars, for 3-char chunk durations.
+  const cleanRun: { pos: number; t: number; ikiMs: number | null }[] = [];
 
   for (const ks of aligned.trace) {
     if (ks.kind !== "modifier") {
@@ -256,6 +312,7 @@ function accumulateSingleLog(
 
     if (ks.kind !== "char") {
       prevWasCleanChar = false;
+      cleanRun.length = 0;
       continue;
     }
 
@@ -264,9 +321,36 @@ function accumulateSingleLog(
       continue;
     }
 
+    if (ks.key.length === 1 && ks.key.trim() !== "") {
+      const keys = (codeToKey[ks.code] ??= {});
+      const k = ks.key.toLowerCase();
+      keys[k] = (keys[k] ?? 0) + 1;
+    }
+
     const prevClean = prevWasCleanChar;
     const isCurrentClean = ks.error === null && !ks.wasDeleted;
     prevWasCleanChar = isCurrentClean;
+
+    const pos = ks.targetPos;
+    let chunkDurationMs: number | null = null;
+    if (isCurrentClean && !ks.isRecovery && pos !== null) {
+      const p1 = cleanRun[cleanRun.length - 1];
+      const p2 = cleanRun[cleanRun.length - 2];
+      if (
+        p1 !== undefined &&
+        p2 !== undefined &&
+        p1.pos === pos - 1 &&
+        p2.pos === pos - 2 &&
+        p1.ikiMs !== null &&
+        p1.ikiMs <= pauseCutoffMs
+      ) {
+        chunkDurationMs = ks.t - p2.t;
+      }
+      cleanRun.push({ pos, t: ks.t, ikiMs: ks.ikiMs });
+      if (cleanRun.length > 2) cleanRun.shift();
+    } else {
+      cleanRun.length = 0;
+    }
 
     if (ks.transition === null || ks.ikiMs === null) {
       continue;
@@ -307,25 +391,62 @@ function accumulateSingleLog(
     // keys (e.g. Space skipping a double-letter 'e') never fabricate rollovers
     // for impossible same-key / SFB transitions.
     if (ks.error === null && prevClean) {
+      // Directed physical pair (D->E and E->D are distinct: alt-fingering is directional).
+      let pair: CodePairBucketStats | undefined;
+      if (ks.prevCode !== null && ks.prevCode !== ks.code) {
+        const pairKey = `${ks.prevCode}->${ks.code}`;
+        pair = codePairs[pairKey] ??= {
+          n: 0,
+          rolloverCount: 0,
+          rolloverN: 0,
+          sumFlightMs: 0,
+          flightN: 0,
+        };
+        pair.n += 1;
+      }
       if (ks.overlapMs !== null) {
         entry.rolloverN += 1;
+        if (pair !== undefined) pair.rolloverN += 1;
         if (ks.overlapMs > 0) {
           entry.rolloverCount += 1;
+          if (pair !== undefined) pair.rolloverCount += 1;
         }
       }
 
       if (ks.flightMs !== null) {
         entry.flightN += 1;
         entry.sumFlightMs += ks.flightMs;
+        if (pair !== undefined) {
+          pair.flightN += 1;
+          pair.sumFlightMs += ks.flightMs;
+        }
+      }
+    }
+
+    const chunkKey = pos !== null ? chunkKeyAt(aligned.target, pos) : null;
+    const chunk =
+      chunkKey !== null ? (chunks[chunkKey] ??= createEmptyChunkStats()) : null;
+    if (chunk !== null) {
+      chunk.n += 1;
+      if (chunkDurationMs !== null) {
+        chunk.cleanN += 1;
+        chunk.sumDurationMs += chunkDurationMs;
       }
     }
 
     if (ks.error !== null) {
       entry.errs += 1;
+      if (chunk !== null) chunk.errs += 1;
       if (ks.error === "transpose") {
         entry.nTrans += 1;
+        if (ks.transposeCause === "a_late") {
+          entry.nTransALate = (entry.nTransALate ?? 0) + 1;
+        }
       } else if (ks.error === "skip" || ks.error === "skipped_space") {
         entry.nOmit += 1;
+        if (ks.bridgeIkiMs !== null && ks.bridgeIkiMs >= slowBridgeMs) {
+          entry.nOmitSlowBridge = (entry.nOmitSlowBridge ?? 0) + 1;
+        }
       }
       if (
         ks.errRecoveryMs !== null &&
@@ -334,7 +455,15 @@ function accumulateSingleLog(
       ) {
         entry.errRecoveryMs += ks.errRecoveryMs;
         entry.errRecoveryN += 1;
+        if (chunk !== null) {
+          chunk.errRecoveryMs += ks.errRecoveryMs;
+          chunk.errRecoveryN += 1;
+        }
         meta.pauseFilteredActiveMs += ks.errRecoveryMs;
+      } else if (ks.errRecoveryMs === null && !ks.wasDeleted) {
+        // Never fixed; word-deleted errors are excluded so they are never double-counted.
+        entry.unrecoveredErrs = (entry.unrecoveredErrs ?? 0) + 1;
+        if (chunk !== null) chunk.unrecoveredErrs += 1;
       }
     }
 
@@ -348,6 +477,9 @@ function accumulateSingleLog(
         week,
         meta,
         transitions,
+        codePairs,
+        codeToKey,
+        chunks,
       },
     },
   };
@@ -366,35 +498,18 @@ export function mergeStats(a: WindowedStats, b: WindowedStats): WindowedStats {
   for (const week of weekKeys) {
     const wa = a.weeks[week];
     const wb = b.weeks[week];
-    if (wa !== undefined && wb !== undefined) {
-      weeks[week] = mergeWeekBucket(wa, wb);
-    } else if (wa !== undefined) {
-      const transitions: Record<string, TransitionBucketStats> = {};
-      for (const tKey of Object.keys(wa.transitions).sort()) {
-        const tVal = wa.transitions[tKey];
-        if (tVal !== undefined) {
-          transitions[tKey] = cloneTransitionStats(tVal);
-        }
-      }
-      weeks[week] = {
-        week: wa.week,
-        meta: cloneRunMeta(wa.meta),
-        transitions,
-      };
-    } else if (wb !== undefined) {
-      const transitions: Record<string, TransitionBucketStats> = {};
-      for (const tKey of Object.keys(wb.transitions).sort()) {
-        const tVal = wb.transitions[tKey];
-        if (tVal !== undefined) {
-          transitions[tKey] = cloneTransitionStats(tVal);
-        }
-      }
-      weeks[week] = {
-        week: wb.week,
-        meta: cloneRunMeta(wb.meta),
-        transitions,
-      };
-    }
+    const base = wa ?? wb;
+    if (base === undefined) continue;
+    weeks[week] = mergeWeekBucket(
+      base,
+      wa !== undefined && wb !== undefined
+        ? wb
+        : {
+            week: base.week,
+            meta: createEmptyRunMeta(),
+            transitions: {},
+          },
+    );
   }
 
   return {
@@ -446,6 +561,9 @@ export function collapseWindowedStats(
       meanPreviewMs: null,
       estimatedPollingQuantumMs: null,
       transitions: {},
+      codePairs: {},
+      codeToKey: {},
+      chunks: {},
     };
   }
 
@@ -469,6 +587,9 @@ export function collapseWindowedStats(
   const pollingHits = createEmptyPollingHits();
 
   const transitions: Record<string, CollapsedTransitionStats> = {};
+  const codePairs: Record<string, CodePairBucketStats> = {};
+  const codeToKey: Record<string, Record<string, number>> = {};
+  const chunks: Record<string, CollapsedChunkStats> = {};
 
   for (const weekKey of weekKeys) {
     const bucket = stats.weeks[weekKey];
@@ -500,49 +621,40 @@ export function collapseWindowedStats(
     }
 
     for (const [tKey, tStats] of Object.entries(bucket.transitions)) {
-      let acc = transitions[tKey];
-      if (acc === undefined) {
-        acc = {
+      const acc = (transitions[tKey] ??= {
+        ...createEmptyTransitionStats(tStats.isWordBoundary),
+        rawN: 0,
+        rawErrs: 0,
+      });
+      addScaled<TransitionBucketStats>(acc, tStats, weight);
+      acc.rawN += tStats.n;
+      acc.rawErrs += tStats.errs;
+    }
+    for (const [key, pair] of Object.entries(bucket.codePairs ?? {})) {
+      addScaled(
+        (codePairs[key] ??= {
           n: 0,
-          nZeroIki: 0,
-          ikiLogN: 0,
-          sumLogIki: 0,
-          sumLogIki2: 0,
-          sumIkiMs: 0,
           rolloverCount: 0,
           rolloverN: 0,
           sumFlightMs: 0,
           flightN: 0,
-          errs: 0,
-          nTrans: 0,
-          nOmit: 0,
-          errRecoveryMs: 0,
-          errRecoveryN: 0,
-          isWordBoundary: tStats.isWordBoundary,
-          rawN: 0,
-          rawErrs: 0,
-        };
-        transitions[tKey] = acc;
-      }
-
-      acc.n += tStats.n * weight;
-      acc.nZeroIki += tStats.nZeroIki * weight;
-      acc.ikiLogN += tStats.ikiLogN * weight;
-      acc.sumLogIki += tStats.sumLogIki * weight;
-      acc.sumLogIki2 += tStats.sumLogIki2 * weight;
-      acc.sumIkiMs += tStats.sumIkiMs * weight;
-      acc.rolloverCount += tStats.rolloverCount * weight;
-      acc.rolloverN += tStats.rolloverN * weight;
-      acc.sumFlightMs += tStats.sumFlightMs * weight;
-      acc.flightN += tStats.flightN * weight;
-      acc.errs += tStats.errs * weight;
-      acc.nTrans += tStats.nTrans * weight;
-      acc.nOmit += tStats.nOmit * weight;
-      acc.errRecoveryMs += tStats.errRecoveryMs * weight;
-      acc.errRecoveryN += tStats.errRecoveryN * weight;
-      acc.isWordBoundary = acc.isWordBoundary || tStats.isWordBoundary;
-      acc.rawN += tStats.n;
-      acc.rawErrs += tStats.errs;
+        }),
+        pair,
+        weight,
+      );
+    }
+    for (const [code, keys] of Object.entries(bucket.codeToKey ?? {})) {
+      addScaled((codeToKey[code] ??= {}), keys);
+    }
+    for (const [key, chunk] of Object.entries(bucket.chunks ?? {})) {
+      const acc = (chunks[key] ??= {
+        ...createEmptyChunkStats(),
+        rawN: 0,
+        rawCleanN: 0,
+      });
+      addScaled<ChunkBucketStats>(acc, chunk, weight);
+      acc.rawN += chunk.n;
+      acc.rawCleanN += chunk.cleanN;
     }
   }
 
@@ -565,5 +677,8 @@ export function collapseWindowedStats(
       pollingHits,
     ),
     transitions,
+    codePairs,
+    codeToKey,
+    chunks,
   };
 }

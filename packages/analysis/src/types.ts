@@ -216,6 +216,33 @@ export type TransitionBucketStats = {
   errRecoveryN: number;
   /** True when this transition crosses a word boundary. */
   isWordBoundary: boolean;
+  /** Draft 2: errors neither recovered (errRecoveryMs === null) nor deleted (missing = 0). */
+  unrecoveredErrs?: number;
+  /** Draft 2: transpositions where target 'a' arrived late (upstream drag; missing = 0). */
+  nTransALate?: number;
+  /** Draft 2: omissions whose bridge IKI >= 1.65x the log's median IKI (light tap / skip; missing = 0). */
+  nOmitSlowBridge?: number;
+};
+
+/** Directed physical key pair kinematics, keyed "<prevCode>-><currCode>" (clean pairs only). */
+export type CodePairBucketStats = {
+  n: number;
+  rolloverCount: number;
+  rolloverN: number;
+  sumFlightMs: number;
+  flightN: number;
+};
+
+/** Single-word 3-char motor chunk ("abc", "␣ab", "ab␣"). */
+export type ChunkBucketStats = {
+  n: number;
+  cleanN: number;
+  /** Sum of clean 2-step durations t[k] - t[k-2] (both steps pause-filtered). */
+  sumDurationMs: number;
+  errs: number;
+  errRecoveryMs: number;
+  errRecoveryN: number;
+  unrecoveredErrs: number;
 };
 
 export type PollingQuantumCandidate =
@@ -245,6 +272,12 @@ export type WeekBucket = {
   week: string;
   meta: WeekRunMeta;
   transitions: Record<string, TransitionBucketStats>;
+  /** Draft 2: directed physical key pairs "KeyD->KeyE" (missing = {}). */
+  codePairs?: Record<string, CodePairBucketStats>;
+  /** Draft 2: observed produced lowercase key counts per physical code (missing = {}). */
+  codeToKey?: Record<string, Record<string, number>>;
+  /** Draft 2: single-word 3-char chunks (missing = {}). */
+  chunks?: Record<string, ChunkBucketStats>;
 };
 
 export type WindowedStats = {
@@ -289,6 +322,17 @@ export type CollapsedStats = {
   meanPreviewMs: number | null;
   estimatedPollingQuantumMs: number | null;
   transitions: Record<string, CollapsedTransitionStats>;
+  /** Recency-weighted directed physical key pairs. */
+  codePairs: Record<string, CodePairBucketStats>;
+  /** Unweighted observed key counts per physical code. */
+  codeToKey: Record<string, Record<string, number>>;
+  /** Recency-weighted 3-char chunks plus unweighted raw counts. */
+  chunks: Record<string, CollapsedChunkStats>;
+};
+
+export type CollapsedChunkStats = ChunkBucketStats & {
+  rawN: number;
+  rawCleanN: number;
 };
 
 export type BiomechanicalClass =
@@ -302,8 +346,25 @@ export type ClassificationSource = "empirical" | "geometry" | "fallback";
 
 export type ConfidenceLevel = "low" | "medium" | "high";
 
+export type FeatureKind = "bigram" | "boundary" | "chunk";
+
+/** UI labels: Same-finger hop, Rollover race, Upstream drag, Word-boundary race, Light tap / skip, Hesitation. */
+export type PrimaryCause =
+  | "hop"
+  | "rollover_race"
+  | "upstream_drag"
+  | "boundary_race"
+  | "skip"
+  | "hesitation";
+
+/** Draft 3 seam: peer frontier ceilings per feature (unused in Draft 2). */
+export type PeerFrontierPrior = {
+  version: string;
+  ceilingsMs: Record<string, number>;
+};
+
 export type BottleneckItem = {
-  /** Transition key (e.g. "th", "␣t", "e␣"). */
+  /** Feature key: bigram/boundary transition ("th", "␣t", "e␣") or 3-char chunk ("ing", "␣th"). */
   transition: string;
   /** True for word-boundary transitions, false for intra-word transitions. */
   isWordBoundary: boolean;
@@ -345,6 +406,12 @@ export type BottleneckItem = {
   wpmGainHigh: number;
   /** Sample-size confidence indicator. */
   confidence: ConfidenceLevel;
+  featureKind?: FeatureKind;
+  primaryCause?: PrimaryCause;
+  /** Chunks only: chunkMeanDurationMs - (abMeanIkiMs + bcMeanIkiMs). */
+  superAdditiveMs?: number;
+  /** Recency-weighted unrecovered (never fixed) error count. */
+  unrecoveredErrs?: number;
 };
 
 export type AttributeOptions = {
@@ -366,6 +433,8 @@ export type AttributeOptions = {
   minEmpiricalSamples?: number;
   /** Maximum number of ranked bottlenecks returned (default 50). */
   limit?: number;
+  /** Draft 3 seam; ignored in Draft 2. */
+  peerFrontierPrior?: PeerFrontierPrior | null;
 };
 
 export type OverallDiagnostics = {
