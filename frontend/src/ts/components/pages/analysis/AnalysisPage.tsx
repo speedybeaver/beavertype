@@ -35,6 +35,7 @@ import { isAuthenticated } from "../../../auth/state";
 import { getConfig } from "../../../config/store";
 import * as JSONData from "../../../utils/json-data";
 import * as Misc from "../../../utils/misc";
+import { AdaptiveXRayPanel } from "./AdaptiveXRayPanel";
 import { BottlenecksTable } from "./BottlenecksTable";
 import { CloudSyncBar } from "./CloudSyncBar";
 import { CloudSyncConsentBanner } from "./CloudSyncConsentBanner";
@@ -181,6 +182,11 @@ export function AnalysisPage(): JSXElement {
       />
 
       <SummaryStrip diagnostics={diagnostics()} activeGoal={activeGoal()} />
+
+      <AdaptiveXRayPanel
+        diagnostics={diagnostics()}
+        latestLog={logsPageData().logs[0] ?? null}
+      />
 
       <BottlenecksTable
         bottlenecks={diagnostics().bottlenecks}

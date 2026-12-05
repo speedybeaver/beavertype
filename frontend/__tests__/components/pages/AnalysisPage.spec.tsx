@@ -4,6 +4,10 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ADAPTIVE_ENABLED_STORAGE_KEY,
+  adaptiveEngine,
+} from "../../../src/ts/analysis/adaptive";
+import {
   resetGoalsStoreForTesting,
   setActiveGoalId,
 } from "../../../src/ts/analysis/goals";
@@ -57,11 +61,13 @@ describe("AnalysisPage", () => {
       words: ["the", "end", "now", "later"],
     });
     resetGoalsStoreForTesting();
+    adaptiveEngine.resetForTesting();
     await analysisStorage.clearAll();
   });
 
   afterEach(async () => {
     await analysisStorage.clearAll();
+    adaptiveEngine.resetForTesting();
     resetGoalsStoreForTesting();
     vi.restoreAllMocks();
   });
@@ -95,6 +101,62 @@ describe("AnalysisPage", () => {
     fireEvent.click(screen.getByText("Raw JSON"));
     await waitFor(() => {
       expect(screen.getByText("RawLogV1_1 JSON")).toBeInTheDocument();
+    });
+  });
+
+  it("renders boundary medians, default-off adaptive toggle, and opt-in X-Ray breakdown", async () => {
+    const adaptiveLog: RawLogV1_1 = {
+      ...makeLogWithError(),
+      adaptive: {
+        kind: "adaptive",
+        policyVersion: "d1.0",
+        p: 0.4,
+        targets: ["he", "␣e"],
+      },
+    };
+    await analysisStorage.saveLog(adaptiveLog);
+
+    const { container } = render(() => <AnalysisPage />);
+    setActiveGoalId(null);
+
+    await waitFor(() => {
+      expect(screen.getByText("Adaptive Engine")).toBeInTheDocument();
+      expect(screen.getByText("Adaptive: OFF")).toBeInTheDocument();
+      expect(screen.getByText("Show X-Ray")).toBeInTheDocument();
+    });
+
+    // Boundary medians (wordStartMedianMs / wordEndMedianMs) are surfaced in SummaryStrip.
+    const mediansEl = container.querySelector(
+      '[data-ui-element="boundaryMedians"]',
+    );
+    expect(mediansEl).not.toBeNull();
+    expect(mediansEl?.textContent).toContain("start");
+    expect(mediansEl?.textContent).toContain("end");
+
+    // X-Ray is opt-in (collapsed by default).
+    expect(screen.queryByText("Current Session Lock")).not.toBeInTheDocument();
+
+    // Flip adaptive engine ON.
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => {
+      expect(screen.getByText("Adaptive: ON")).toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem(ADAPTIVE_ENABLED_STORAGE_KEY)).toBe(
+      "true",
+    );
+
+    // Open opt-in X-Ray panel and verify lock + last test adaptive breakdown.
+    fireEvent.click(screen.getByText("Show X-Ray"));
+    await waitFor(() => {
+      expect(screen.getByText("Current Session Lock")).toBeInTheDocument();
+      expect(
+        screen.getByText("Last Test Adaptive Breakdown"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("p = 0.40")).toBeInTheDocument();
+      expect(screen.getByText("policy d1.0")).toBeInTheDocument();
+      expect(
+        screen.getByText("Targeted transitions & why:"),
+      ).toBeInTheDocument();
     });
   });
 });
