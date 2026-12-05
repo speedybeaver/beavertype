@@ -16,6 +16,7 @@ import { Button } from "../../../common/Button";
 import { Fa } from "../../../common/Fa";
 import { UserFlags } from "../../../common/UserFlags";
 import { KeycapCutsceneModal } from "../../analysis/KeycapCutsceneModal";
+import { ResultAdaptiveBanner } from "./ResultAdaptiveBanner";
 import { ResultButtons } from "./ResultButtons";
 import { ResultChart } from "./ResultChart";
 import { ResultMainStats } from "./ResultMainStats";
@@ -100,6 +101,7 @@ export function TestResult(props: {
               <ResultMilestoneCallout
                 onReplayCollision={(payload) => setCollisionCutscene(payload)}
               />
+              <ResultAdaptiveBanner />
               <ResultWordsHistory eventLog={test().eventLog} />
               <ResultReplay />
               <RetrySavingButton />

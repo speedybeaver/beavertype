@@ -3,15 +3,24 @@ import type {
   AdaptiveTarget,
   BottleneckItem,
   ConfidenceLevel,
+  GoldilocksReason,
   OverallDiagnostics,
   RawLogV1_1,
 } from "@monkeytype/analysis";
 
-import { createMemo, createSignal, For, JSXElement, Show } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  For,
+  JSXElement,
+  onMount,
+  Show,
+} from "solid-js";
 
 import {
   ADAPTIVE_XRAY_OPEN_STORAGE_KEY,
   adaptiveEngine,
+  type AdaptiveRunSample,
   type TargetDiagnosticSnapshot,
 } from "../../../analysis/adaptive";
 import { getConfig } from "../../../config/store";
@@ -83,10 +92,148 @@ function formatGoalKeyReadable(goalKey: string | null): string {
   return goalId !== undefined && goalId !== "" ? `${spec} (${goalId})` : spec;
 }
 
+const GOLDILOCKS_REASON_LABEL: Record<GoldilocksReason, string> = {
+  abort_streak: "high abort streak",
+  low_accuracy: "accuracy below 96%",
+  abort_delta: "aborts above probe baseline",
+};
+
+function currentTestContext() {
+  return {
+    mode: getConfig.mode,
+    mode2: Misc.getMode2(getConfig, null),
+    language: getConfig.language,
+    punctuation: getConfig.punctuation,
+    numbers: getConfig.numbers,
+    layout: getConfig.layout,
+  };
+}
+
+export type ProbeAdaptiveTrend = {
+  probe: { wpms: number[]; avgWpm: number | null; abortPct: number | null };
+  adaptive: { wpms: number[]; avgWpm: number | null; abortPct: number | null };
+  /** Completed runs (oldest -> newest) of both kinds, for the shared x-axis. */
+  points: { kind: "probe" | "adaptive"; wpm: number }[];
+};
+
+export function computeProbeAdaptiveTrend(
+  runs: readonly AdaptiveRunSample[],
+): ProbeAdaptiveTrend {
+  const side = (kind: "probe" | "adaptive") => {
+    const all = runs.filter((r) => r.kind === kind);
+    const wpms = all.flatMap((r) =>
+      !r.aborted && r.wpm !== undefined ? [r.wpm] : [],
+    );
+    return {
+      wpms,
+      avgWpm:
+        wpms.length > 0 ? wpms.reduce((a, b) => a + b, 0) / wpms.length : null,
+      abortPct:
+        all.length > 0
+          ? (all.filter((r) => r.aborted).length / all.length) * 100
+          : null,
+    };
+  };
+  const points = runs.flatMap((r) =>
+    r.kind !== "free" && !r.aborted && r.wpm !== undefined
+      ? [{ kind: r.kind, wpm: r.wpm }]
+      : [],
+  );
+  return { probe: side("probe"), adaptive: side("adaptive"), points };
+}
+
+const fmt = (v: number | null, suffix = ""): string =>
+  v === null ? "—" : `${v.toFixed(1)}${suffix}`;
+
+function ProbeAdaptiveTrendView(props: {
+  runs: readonly AdaptiveRunSample[];
+}): JSXElement {
+  const trend = createMemo(() => computeProbeAdaptiveTrend(props.runs));
+  const W = 240;
+  const H = 48;
+  const path = (kind: "probe" | "adaptive"): string => {
+    const pts = trend().points;
+    const wpms = pts.map((p) => p.wpm);
+    const min = Math.min(...wpms);
+    const span = Math.max(1, Math.max(...wpms) - min);
+    const step = pts.length > 1 ? W / (pts.length - 1) : 0;
+    return pts
+      .flatMap((p, i) =>
+        p.kind === kind
+          ? [
+              `${(i * step).toFixed(1)},${(H - 4 - ((p.wpm - min) / span) * (H - 8)).toFixed(1)}`,
+            ]
+          : [],
+      )
+      .join(" ");
+  };
+
+  return (
+    <div
+      data-ui-element="probeAdaptiveTrend"
+      class="flex flex-col gap-2 rounded bg-bg p-3.5 text-xs"
+    >
+      <div class="flex items-center gap-1.5 font-medium text-text">
+        <Fa icon="fa-chart-line" fixedWidth />
+        <span>Retained speed: probe vs adaptive</span>
+      </div>
+      <Show
+        when={trend().probe.wpms.length >= 2}
+        fallback={
+          <p class="text-sub">
+            Need at least 2 completed probe runs for this goal to compare
+            unbiased retained speed ({trend().probe.wpms.length}/2 so far).
+          </p>
+        }
+      >
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Probe and adaptive WPM over recent completed runs"
+          class="h-12 w-full overflow-visible"
+        >
+          <polyline
+            points={path("adaptive")}
+            fill="none"
+            class="stroke-main stroke-2 [stroke-linejoin:round] [vector-effect:non-scaling-stroke]"
+          ></polyline>
+          <polyline
+            points={path("probe")}
+            fill="none"
+            class="stroke-text stroke-2 [stroke-dasharray:4_3] [stroke-linejoin:round] [vector-effect:non-scaling-stroke]"
+          ></polyline>
+        </svg>
+        <div class="grid grid-cols-[auto_1fr_1fr] gap-x-3 gap-y-0.5 font-mono">
+          <span></span>
+          <span class="text-sub">
+            <span class="text-text">- - </span>Probe
+          </span>
+          <span class="text-sub">
+            <span class="text-main">— </span>Adaptive
+          </span>
+          <span class="text-sub">avg WPM</span>
+          <span class="text-text">{fmt(trend().probe.avgWpm)}</span>
+          <span class="text-text">{fmt(trend().adaptive.avgWpm)}</span>
+          <span class="text-sub">abort %</span>
+          <span class="text-text">{fmt(trend().probe.abortPct, "%")}</span>
+          <span class="text-text">{fmt(trend().adaptive.abortPct, "%")}</span>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
   const [xrayOpen, setXrayOpen] = createSignal<boolean>(readInitialXRayOpen());
 
   const enabled = (): boolean => adaptiveEngine.isEnabled();
+  const coldStart = () => adaptiveEngine.getColdStartProgress();
+  const goldilocks = () => adaptiveEngine.getGoldilocksStatus();
+
+  onMount(() => {
+    void adaptiveEngine.focusGoalForContext(currentTestContext());
+  });
   const sessionState = () => adaptiveEngine.getSessionState();
   const activeLock = () => sessionState().lock;
 
@@ -136,14 +283,7 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
     const next = !enabled();
     adaptiveEngine.setEnabled(next);
     if (next) {
-      void adaptiveEngine.refreshDiagnosticsForContext({
-        mode: getConfig.mode,
-        mode2: Misc.getMode2(getConfig, null),
-        language: getConfig.language,
-        punctuation: getConfig.punctuation,
-        numbers: getConfig.numbers,
-        layout: getConfig.layout,
-      });
+      void adaptiveEngine.refreshDiagnosticsForContext(currentTestContext());
     }
   };
 
@@ -208,7 +348,7 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
           </span>
           <span class="text-xs text-sub">
             Stealth word selection for standard words &amp; time tests (default
-            off)
+            on)
           </span>
         </div>
 
@@ -229,6 +369,27 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
 
           <button
             type="button"
+            role="switch"
+            aria-checked={adaptiveEngine.isRevealTargetOnResult()}
+            aria-label="Reveal target and flaw rank on result screen"
+            class={cn(
+              "inline-flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs transition-colors",
+              adaptiveEngine.isRevealTargetOnResult()
+                ? "bg-main/15 text-main"
+                : "bg-bg text-sub hover:text-text",
+            )}
+            onClick={() =>
+              adaptiveEngine.setRevealTargetOnResult(
+                !adaptiveEngine.isRevealTargetOnResult(),
+              )
+            }
+          >
+            <Fa icon="fa-eye" fixedWidth />
+            <span>Reveal target on result</span>
+          </button>
+
+          <button
+            type="button"
             aria-expanded={xrayOpen()}
             class={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded bg-bg px-3 py-1.5 text-xs transition-colors",
@@ -241,6 +402,53 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
           </button>
         </div>
       </div>
+
+      <Show when={enabled()}>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <Show
+            when={coldStart().completedCount < coldStart().requiredCount}
+            fallback={
+              <span
+                data-ui-element="goldilocksStatus"
+                class={cn(
+                  "rounded bg-bg px-2 py-0.5 font-mono",
+                  goldilocks().backoffActive ? "text-text" : "text-sub",
+                )}
+              >
+                <Show
+                  when={goldilocks().reason}
+                  fallback={`p = ${goldilocks().effectiveP.toFixed(2)}`}
+                >
+                  {(reason) =>
+                    `Easing pressure (p = ${goldilocks().effectiveP.toFixed(2)} · ${GOLDILOCKS_REASON_LABEL[reason()]})`
+                  }
+                </Show>
+              </span>
+            }
+          >
+            <span
+              data-ui-element="coldStartBadge"
+              class="rounded bg-bg px-2 py-0.5 text-sub"
+            >
+              Calibrating motor profile:{" "}
+              {Math.min(coldStart().completedCount, coldStart().requiredCount)}/
+              {coldStart().requiredCount} completed runs
+            </span>
+          </Show>
+          <Show when={(activeLock()?.targets.length ?? 0) > 0}>
+            <span class="text-sub">targets</span>
+            <For each={activeLock()?.targets ?? []}>
+              {(target) => (
+                <span class="rounded bg-bg px-1.5 py-0.5 font-mono whitespace-pre text-main">
+                  {target.transition}
+                </span>
+              )}
+            </For>
+          </Show>
+        </div>
+      </Show>
+
+      <ProbeAdaptiveTrendView runs={adaptiveEngine.getRecentRuns()} />
 
       <Show when={xrayOpen()}>
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
