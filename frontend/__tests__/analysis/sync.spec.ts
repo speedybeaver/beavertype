@@ -10,6 +10,15 @@ import {
   type CloudBatchPayload,
 } from "../../src/ts/analysis/sync";
 import { generateUlid } from "../../src/ts/analysis/ulid";
+import { SYNC_SESSION_EXPIRED_MESSAGE } from "../../src/ts/utils/access-session";
+
+function makeOpaqueRedirectResponse(): Response {
+  const res = new Response(null, { status: 200 });
+  Object.defineProperty(res, "type", { value: "opaqueredirect" });
+  Object.defineProperty(res, "status", { value: 0 });
+  Object.defineProperty(res, "ok", { value: false });
+  return res;
+}
 
 function makeLog(overrides?: Partial<RawLogV1_1>): RawLogV1_1 {
   const startedAt = overrides?.startedAt ?? 1795900000000;
@@ -79,7 +88,12 @@ async function decodeRequestBody(init?: RequestInit): Promise<unknown> {
 type FakeServerState = {
   batches: Map<string, { month: string; payload: CloudBatchPayload }>;
   goals: KeystrokeLogGoalsPayload | null;
-  requests: { method: string; url: string; keepalive?: boolean }[];
+  requests: {
+    method: string;
+    url: string;
+    keepalive?: boolean;
+    redirect?: RequestRedirect;
+  }[];
   failNextPostCount: number;
 };
 
@@ -105,7 +119,12 @@ function createFakeServer(): {
           ? input.href
           : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
-    state.requests.push({ method, url, keepalive: init?.keepalive });
+    state.requests.push({
+      method,
+      url,
+      keepalive: init?.keepalive,
+      redirect: init?.redirect,
+    });
 
     if (method === "POST" && url.endsWith("/keystroke-logs/batches")) {
       if (state.failNextPostCount > 0) {
@@ -546,6 +565,131 @@ describe("analysis/sync", () => {
     expect(res).toEqual({ uploadedBatches: 1, uploadedLogs: 1, failed: false });
     expect(seenEncoding).toBe("gzip");
     expect(server.state.batches.size).toBe(1);
+    sync.dispose();
+  });
+
+  it("detects opaqueredirect as expired Access session, keeps pending logs, and stops retry/auto-flush loops", async () => {
+    vi.useFakeTimers();
+    const storage = createAnalysisStorage(new MemoryAnalysisDriver());
+    const server = createFakeServer();
+    let expireSession = true;
+    const seenRedirects: (RequestRedirect | undefined)[] = [];
+    let callCount = 0;
+
+    const fetchImpl = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      callCount += 1;
+      seenRedirects.push(init?.redirect);
+      if (expireSession) {
+        return makeOpaqueRedirectResponse();
+      }
+      return server.fetchImpl(input, init);
+    }) as typeof fetch;
+
+    const sync = createCloudSyncManager({
+      storage,
+      getUid: () => "u_expired",
+      getIdToken: async () => "tok",
+      backendUrl: "/api",
+      clientVersion: "26.43.0",
+      fetchImpl,
+      compressionStreamCtor: null,
+      autoFlushThreshold: 2,
+      autoFlushDebounceMs: 5_000,
+      goalsPushDebounceMs: 1_000,
+      baseRetryDelayMs: 1_000,
+      goals: {
+        getLocal: () => ({ updatedAt: 100, activeGoalId: null, goals: [] }),
+        applyRemote: () => undefined,
+      },
+    });
+
+    await storage.saveLog(makeLog({ startedAt: 1000 }), {
+      syncState: "pending",
+    });
+
+    const flushRes = await sync.flushPending();
+    expect(flushRes).toEqual({
+      uploadedBatches: 0,
+      uploadedLogs: 0,
+      failed: true,
+    });
+    expect(seenRedirects).toEqual(["manual"]);
+    expect(sync.getStatus().phase).toBe("error");
+    expect(sync.getStatus().lastError).toBe(SYNC_SESSION_EXPIRED_MESSAGE);
+    expect(sync.getStatus().pendingCount).toBe(1);
+    expect(callCount).toBe(1);
+
+    // Subsequent background triggers must not loop while session is expired,
+    // and new logs remain safely stored as pending in IndexedDB.
+    await storage.saveLog(makeLog({ startedAt: 2000 }), {
+      syncState: "pending",
+    });
+    await sync.notifyLogSaved();
+    sync.notifyGoalsChanged();
+    await sync.flushForPageHide();
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(callCount).toBe(1);
+    expect(sync.getStatus().phase).toBe("error");
+    expect(sync.getStatus().lastError).toBe(SYNC_SESSION_EXPIRED_MESSAGE);
+    expect(sync.getStatus().pendingCount).toBe(2);
+
+    // Once the user refreshes Access auth, manual syncNow() uploads all pending logs cleanly.
+    expireSession = false;
+    const recovered = await sync.syncNow();
+    expect(recovered.flush).toEqual({
+      uploadedBatches: 1,
+      uploadedLogs: 2,
+      failed: false,
+    });
+    expect(sync.getStatus().phase).toBe("idle");
+    expect(sync.getStatus().lastError).toBeNull();
+    expect(sync.getStatus().pendingCount).toBe(0);
+    expect(sync.getStatus().syncedCount).toBe(2);
+    expect(server.state.requests.every((r) => r.redirect === "manual")).toBe(
+      true,
+    );
+
+    sync.dispose();
+  });
+
+  it("surfaces session expiry cleanly on syncDown and deleteCloudLogs when Access redirects", async () => {
+    const storage = createAnalysisStorage(new MemoryAnalysisDriver());
+    const fetchImpl = (async (): Promise<Response> =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          Location:
+            "https://beavertype.cloudflareaccess.com/cdn-cgi/access/login/beavertype.com",
+        },
+      })) as typeof fetch;
+
+    const sync = createCloudSyncManager({
+      storage,
+      getUid: () => "u_expired_pull",
+      getIdToken: async () => "tok",
+      backendUrl: "/api",
+      clientVersion: "26.43.0",
+      fetchImpl,
+      goals: {
+        getLocal: () => ({ updatedAt: 0, activeGoalId: null, goals: [] }),
+        applyRemote: () => undefined,
+      },
+    });
+
+    await sync.syncDown();
+    expect(sync.getStatus().phase).toBe("error");
+    expect(sync.getStatus().lastError).toBe(SYNC_SESSION_EXPIRED_MESSAGE);
+
+    await expect(sync.deleteCloudLogs()).rejects.toThrow(
+      SYNC_SESSION_EXPIRED_MESSAGE,
+    );
+    expect(sync.getStatus().phase).toBe("error");
+    expect(sync.getStatus().lastError).toBe(SYNC_SESSION_EXPIRED_MESSAGE);
+
     sync.dispose();
   });
 });

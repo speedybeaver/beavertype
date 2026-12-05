@@ -24,6 +24,10 @@ import {
   type StoredLogRecord,
 } from "./storage";
 import { generateUlid } from "./ulid";
+import {
+  isAccessSessionExpiredResponse,
+  SYNC_SESSION_EXPIRED_MESSAGE,
+} from "../utils/access-session";
 
 export const MAX_LOGS_PER_UPLOAD_BATCH = 50;
 export const AUTO_FLUSH_LOG_THRESHOLD = 10;
@@ -218,6 +222,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   let flushInFlight: Promise<FlushResult> | null = null;
   let syncDownInFlight: Promise<SyncDownResult> | null = null;
   let activeOps = 0;
+  let sessionExpired = false;
   let disposed = false;
 
   function setStatus(patch: Partial<CloudSyncStatus>): CloudSyncStatus {
@@ -241,6 +246,11 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     }
   }
 
+  function markSessionExpired(): void {
+    sessionExpired = true;
+    clearTimers();
+  }
+
   function beginOp(): void {
     activeOps += 1;
     if (getUid() !== null) {
@@ -261,7 +271,14 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         lastError: errorMessage ?? status.lastError ?? "Sync failed",
       });
     } else if (activeOps === 0) {
-      setStatus({ phase: "idle", lastError: null });
+      if (sessionExpired) {
+        setStatus({
+          phase: "error",
+          lastError: status.lastError ?? SYNC_SESSION_EXPIRED_MESSAGE,
+        });
+      } else {
+        setStatus({ phase: "idle", lastError: null });
+      }
     }
   }
 
@@ -277,7 +294,14 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   }
 
   function scheduleRetry(): void {
-    if (disposed || getUid() === null || retryTimer !== null) return;
+    if (
+      disposed ||
+      sessionExpired ||
+      getUid() === null ||
+      retryTimer !== null
+    ) {
+      return;
+    }
     const delay = Math.min(
       MAX_RETRY_DELAY_MS,
       baseRetryDelayMs * 2 ** retryAttempts,
@@ -314,7 +338,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     options?: { keepalive?: boolean },
   ): Promise<
     | { ok: true; batchId: string; uploadedAt: number }
-    | { ok: false; status: number; message: string }
+    | { ok: false; status: number; message: string; sessionExpired?: boolean }
   > {
     const token = await resolveToken(options?.keepalive === true);
     if (token === null) {
@@ -354,8 +378,18 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         headers,
         body: bytes,
         credentials: "include",
+        redirect: "manual",
         ...(useKeepalive ? { keepalive: true } : {}),
       });
+
+      if (isAccessSessionExpiredResponse(response)) {
+        return {
+          ok: false,
+          status: 401,
+          message: SYNC_SESSION_EXPIRED_MESSAGE,
+          sessionExpired: true,
+        };
+      }
 
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
@@ -434,13 +468,18 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         if (!result.ok) {
           failed = true;
           errorMessage = result.message;
-          // Retry on transient failures (network, 5xx, 429); don't spin on 401/422.
+          if (result.sessionExpired === true) {
+            markSessionExpired();
+          }
+          // Retry on transient failures (network, 5xx, 429); don't spin on 401/422 or expired Access sessions.
           shouldRetry =
-            result.status === 0 ||
-            result.status >= 500 ||
-            result.status === 429;
+            result.sessionExpired !== true &&
+            (result.status === 0 ||
+              result.status >= 500 ||
+              result.status === 429);
           break;
         }
+        sessionExpired = false;
         uploadedBatches += 1;
         uploadedLogs += chunk.length;
         retryAttempts = 0;
@@ -480,13 +519,16 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   }
 
   async function flushForPageHide(): Promise<FlushResult> {
-    if (getUid() === null || disposed) {
+    if (getUid() === null || disposed || sessionExpired) {
       return { uploadedBatches: 0, uploadedLogs: 0, failed: false };
     }
     return flushPending({ keepalive: true });
   }
 
-  async function syncGoals(uid: string, token: string): Promise<void> {
+  async function syncGoals(
+    uid: string,
+    token: string,
+  ): Promise<{ sessionExpired: boolean }> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -497,8 +539,13 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
       method: "GET",
       headers,
       credentials: "include",
+      redirect: "manual",
     });
-    if (!getRes.ok || getUid() !== uid) return;
+    if (isAccessSessionExpiredResponse(getRes)) {
+      markSessionExpired();
+      return { sessionExpired: true };
+    }
+    if (!getRes.ok || getUid() !== uid) return { sessionExpired: false };
 
     const getBody = (await getRes
       .json()
@@ -509,10 +556,10 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     if (remote !== null) {
       if (local.updatedAt === 0 || remote.updatedAt > local.updatedAt) {
         goalsAdapter.applyRemote(remote);
-        return;
+        return { sessionExpired: false };
       }
       if (local.updatedAt === remote.updatedAt) {
-        return;
+        return { sessionExpired: false };
       }
     }
 
@@ -521,7 +568,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
       ...local,
       updatedAt: local.updatedAt > 0 ? local.updatedAt : nowMs(),
     };
-    await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
+    const putRes = await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
       method: "PUT",
       headers: {
         ...headers,
@@ -529,12 +576,18 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
       },
       body: JSON.stringify(payloadToPush),
       credentials: "include",
+      redirect: "manual",
     });
+    if (isAccessSessionExpiredResponse(putRes)) {
+      markSessionExpired();
+      return { sessionExpired: true };
+    }
+    return { sessionExpired: false };
   }
 
   async function pushGoalsOnly(): Promise<void> {
     const uid = getUid();
-    if (uid === null || disposed) return;
+    if (uid === null || disposed || sessionExpired) return;
     const token = await resolveToken();
     if (token === null || getUid() !== uid) return;
 
@@ -544,7 +597,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
       updatedAt: local.updatedAt > 0 ? local.updatedAt : nowMs(),
     };
     try {
-      await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
+      const response = await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -554,7 +607,15 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         },
         body: JSON.stringify(payloadToPush),
         credentials: "include",
+        redirect: "manual",
       });
+      if (isAccessSessionExpiredResponse(response)) {
+        markSessionExpired();
+        setStatus({
+          phase: "error",
+          lastError: SYNC_SESSION_EXPIRED_MESSAGE,
+        });
+      }
     } catch {
       // Best-effort; next syncDown/syncNow reconciles goals via updatedAt.
     }
@@ -622,7 +683,15 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
             "X-Client-Version": clientVersion,
           },
           credentials: "include",
+          redirect: "manual",
         });
+
+        if (isAccessSessionExpiredResponse(res)) {
+          markSessionExpired();
+          hadError = true;
+          errorMessage = SYNC_SESSION_EXPIRED_MESSAGE;
+          break;
+        }
 
         if (!res.ok) {
           const body: unknown = await res.json().catch(() => null);
@@ -658,8 +727,15 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
                 "X-Client-Version": clientVersion,
               },
               credentials: "include",
+              redirect: "manual",
             },
           );
+          if (isAccessSessionExpiredResponse(res)) {
+            markSessionExpired();
+            hadError = true;
+            errorMessage = SYNC_SESSION_EXPIRED_MESSAGE;
+            break;
+          }
           if (!res.ok) {
             const body: unknown = await res.json().catch(() => null);
             hadError = true;
@@ -687,8 +763,14 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         }
 
         if (!hadError && getUid() === uid && !disposed) {
-          await syncGoals(uid, token);
-          setStatus({ lastSyncedAt: nowMs() });
+          const goalsResult = await syncGoals(uid, token);
+          if (goalsResult.sessionExpired) {
+            hadError = true;
+            errorMessage = SYNC_SESSION_EXPIRED_MESSAGE;
+          } else {
+            sessionExpired = false;
+            setStatus({ lastSyncedAt: nowMs() });
+          }
         }
       }
     } catch (err) {
@@ -739,13 +821,24 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     }
     retryAttempts = 0;
     const flush = await flushPending();
+    if (flush.failed && sessionExpired) {
+      return {
+        flush,
+        pull: {
+          fetchedBatches: 0,
+          importedLogs: 0,
+          skippedLogs: 0,
+          cloudBatchCount: status.cloudBatchCount,
+        },
+      };
+    }
     const pull = await syncDown();
     return { flush, pull };
   }
 
   async function notifyLogSaved(): Promise<void> {
     const current = await refreshCounts();
-    if (current.uid === null || disposed) return;
+    if (current.uid === null || disposed || sessionExpired) return;
 
     if (current.pendingCount >= autoFlushThreshold) {
       if (debounceTimer !== null) {
@@ -762,7 +855,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
       }
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
-        if (!disposed && getUid() !== null) {
+        if (!disposed && !sessionExpired && getUid() !== null) {
           void flushPending();
         }
       }, autoFlushDebounceMs);
@@ -770,7 +863,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   }
 
   function notifyGoalsChanged(): void {
-    if (getUid() === null || disposed) return;
+    if (getUid() === null || disposed || sessionExpired) return;
     if (goalsTimer !== null) {
       clearTimeout(goalsTimer);
     }
@@ -826,7 +919,15 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
           "X-Client-Version": clientVersion,
         },
         credentials: "include",
+        redirect: "manual",
       });
+
+      if (isAccessSessionExpiredResponse(response)) {
+        markSessionExpired();
+        hadError = true;
+        errorMessage = SYNC_SESSION_EXPIRED_MESSAGE;
+        throw new Error(SYNC_SESSION_EXPIRED_MESSAGE);
+      }
 
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
@@ -839,6 +940,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         throw new Error(msg);
       }
 
+      sessionExpired = false;
       const body = (await response.json()) as DeleteKeystrokeLogsResponse;
       await storage.clearDownloadedBatchIds(uid);
       if (options?.clearLocal === true) {
@@ -864,6 +966,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   async function handleAuthChange(uid: string | null): Promise<void> {
     clearTimers();
     retryAttempts = 0;
+    sessionExpired = false;
     cachedToken = null;
 
     if (uid === null) {

@@ -1,7 +1,7 @@
 import {
   AppRouter,
   initClient,
-  tsRestFetchApi,
+  isZodType,
   type ApiFetcherArgs,
 } from "@ts-rest/core";
 import { envConfig } from "virtual:env-config";
@@ -11,6 +11,10 @@ import {
   COMPATIBILITY_CHECK_HEADER,
 } from "@monkeytype/contracts";
 import { addBanner } from "../../states/banners";
+import {
+  ACCESS_SESSION_EXPIRED_MESSAGE,
+  isAccessSessionExpiredResponse,
+} from "../../utils/access-session";
 
 let bannerShownThisSession = false;
 
@@ -20,6 +24,44 @@ function timeoutSignal(ms: number): AbortSignal {
   const ctrl = new AbortController();
   setTimeout(() => ctrl.abort(new Error("request timed out")), ms);
   return ctrl.signal;
+}
+
+async function parseTsRestResponse(
+  result: Response,
+  request: ApiFetcherArgs,
+): Promise<{
+  status: number;
+  body: unknown;
+  headers: Headers;
+}> {
+  const contentType = result.headers.get("content-type");
+  if (contentType?.includes("application/") && contentType.includes("json")) {
+    const response = {
+      status: result.status,
+      body: (await result.json()) as unknown,
+      headers: result.headers,
+    };
+    const responseSchema = request.route.responses[response.status];
+    if (request.validateResponse === true && isZodType(responseSchema)) {
+      return {
+        ...response,
+        body: responseSchema.parse(response.body) as unknown,
+      };
+    }
+    return response;
+  }
+  if (contentType?.includes("text/")) {
+    return {
+      status: result.status,
+      body: await result.text(),
+      headers: result.headers,
+    };
+  }
+  return {
+    status: result.status,
+    body: await result.blob(),
+    headers: result.headers,
+  };
 }
 
 function buildApi(timeout: number): (args: ApiFetcherArgs) => Promise<{
@@ -39,11 +81,34 @@ function buildApi(timeout: number): (args: ApiFetcherArgs) => Promise<{
       request.fetchOptions = {
         ...request.fetchOptions,
         credentials: "include",
+        redirect: "manual",
         signal: usePolyfill
           ? timeoutSignal(timeout)
           : AbortSignal.timeout(timeout),
       };
-      const response = await tsRestFetchApi(request);
+      const rawResponse = await fetch(request.path, {
+        ...request.fetchOptions,
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+      });
+
+      if (isAccessSessionExpiredResponse(rawResponse)) {
+        console.error(
+          `${request.method} ${request.path} failed (session expired)`,
+          {
+            status: rawResponse.status,
+            type: rawResponse.type,
+          },
+        );
+        return {
+          status: 401,
+          body: { message: ACCESS_SESSION_EXPIRED_MESSAGE },
+          headers: rawResponse.headers,
+        };
+      }
+
+      const response = await parseTsRestResponse(rawResponse, request);
       if (response.status >= 400) {
         console.error(`${request.method} ${request.path} failed`, {
           status: response.status,
