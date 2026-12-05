@@ -46,7 +46,7 @@ export function CloudSyncBar(props: CloudSyncBarProps): JSXElement {
     try {
       const { flush, pull } = await cloudSync.syncNow();
       props.onDataChanged();
-      if (flush.failed) {
+      if (flush.failed || status().phase === "error") {
         showErrorNotification(
           status().lastError ?? "Some logs could not be uploaded",
         );
