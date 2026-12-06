@@ -3,6 +3,7 @@ import {
   makeGoalKey,
   validateRawLogV1_1,
   type BottleneckItem,
+  type GoalSpec,
   type OverallDiagnostics,
   type RawLogV1_1,
 } from "@monkeytype/analysis";
@@ -19,7 +20,10 @@ import {
   KeystrokeCaptureController,
   type CaptureRunMeta,
 } from "../../src/ts/analysis/capture";
-import { resetGoalsStoreForTesting } from "../../src/ts/analysis/goals";
+import {
+  resetGoalsStoreForTesting,
+  resolveGoalForCapture,
+} from "../../src/ts/analysis/goals";
 import {
   createAnalysisStorage,
   MemoryAnalysisDriver,
@@ -216,6 +220,45 @@ function makeKeyEvent(
   } as unknown as KeyboardEvent;
 }
 
+function makeRunLog(
+  i: number,
+  goal: GoalSpec,
+  opts: { aborted: boolean; kind: "adaptive" | "probe"; startedAt: number },
+): RawLogV1_1 {
+  const keys = opts.aborted ? "the" : "the end now";
+  return {
+    v: "1.1",
+    logId: `01JDM9Z6N3K8Q7M4W2P9V1X${String(i).padStart(3, "0")}`,
+    aborted: opts.aborted,
+    startedAt: opts.startedAt,
+    appVersion: "test",
+    clock: "event.timeStamp",
+    previewMs: 150,
+    platform: "mac",
+    settings: {
+      stopOnError: "off",
+      blindMode: false,
+      lazyMode: false,
+      emulatedLayout: null,
+      source: "free",
+    },
+    goal,
+    target: "the end now",
+    events: [...keys].map((ch, j) => ({
+      t: j * 60,
+      d: 45,
+      code: ch === " " ? "Space" : `Key${ch.toUpperCase()}`,
+      key: ch,
+    })),
+    adaptive: {
+      kind: opts.kind,
+      policyVersion: "d2.0",
+      p: opts.kind === "adaptive" ? 0.35 : 0,
+      ...(opts.kind === "adaptive" ? { targets: ["th", "he"] } : {}),
+    },
+  };
+}
+
 function makeCaptureMeta(overrides?: Partial<CaptureRunMeta>): CaptureRunMeta {
   return {
     testContext: {
@@ -255,17 +298,28 @@ describe("analysis/adaptive", () => {
     vi.restoreAllMocks();
   });
 
-  describe("feature flag default-off behavior", () => {
-    it("defaults to OFF and leaves word generation & metadata untouched", () => {
+  describe("feature flag (default ON, explicit opt-out)", () => {
+    it("defaults to ON when no preference is stored", () => {
+      const localStore = createMemoryKvStore();
+      const controller = createAdaptiveController({
+        localStorage: localStore,
+        sessionStorage: createMemoryKvStore(),
+      });
+      expect(localStore.getItem(ADAPTIVE_ENABLED_STORAGE_KEY)).toBeNull();
+      expect(controller.isEnabled()).toBe(true);
+      expect(controller.isRevealTargetOnResult()).toBe(false);
+    });
+
+    it('honors an explicit "false" and leaves word generation & metadata untouched', () => {
       const localStore = createMemoryKvStore();
       const sessionStore = createMemoryKvStore();
+      localStore.setItem(ADAPTIVE_ENABLED_STORAGE_KEY, "false");
       const controller = createAdaptiveController({
         localStorage: localStore,
         sessionStorage: sessionStore,
       });
 
       expect(controller.isEnabled()).toBe(false);
-      expect(localStore.getItem(ADAPTIVE_ENABLED_STORAGE_KEY)).toBeNull();
 
       const lock = controller.beginTestRun({
         mode: "words",
@@ -858,6 +912,149 @@ describe("analysis/adaptive", () => {
       });
       expect(second).toBeNull();
       expect(controller.getShownMilestonesThisSession()).toBe(1);
+    });
+  });
+
+  describe("Goldilocks & CNS-fatigue run history", () => {
+    const ctx = {
+      mode: "words",
+      mode2: 10,
+      language: "english",
+      punctuation: false,
+      numbers: false,
+      layout: "qwerty",
+    };
+
+    function setup(now: () => number): {
+      storage: ReturnType<typeof createAnalysisStorage>;
+      controller: ReturnType<typeof createAdaptiveController>;
+      goal: GoalSpec;
+      goalKey: string;
+    } {
+      const storage = createAnalysisStorage(new MemoryAnalysisDriver());
+      const controller = createAdaptiveController({
+        storage,
+        localStorage: createMemoryKvStore(),
+        sessionStorage: createMemoryKvStore(),
+        now,
+        rng: createDeterministicRng(3),
+        policy: { ...DEFAULT_ADAPTIVE_POLICY, probeCadence: 0 },
+        loadLanguageWords: async () => SAMPLE_WORDS,
+      });
+      const goal = resolveGoalForCapture(ctx);
+      const goalKey = makeGoalKey({
+        goalId: goal.id,
+        mode: goal.mode,
+        mode2: goal.mode2,
+        language: goal.language,
+      });
+      return { storage, controller, goal, goalKey };
+    }
+
+    it("hydrates once from local logs, appends live, and backs p off at a 10-abort streak", async () => {
+      const t0 = 1_796_000_000_000;
+      let now = t0;
+      const { storage, controller, goal, goalKey } = setup(() => now);
+
+      for (let i = 0; i < 9; i += 1) {
+        await storage.saveLog(
+          makeRunLog(i, goal, {
+            aborted: true,
+            kind: "adaptive",
+            startedAt: t0 + i * 1000,
+          }),
+        );
+      }
+      now = t0 + 10_000;
+      await controller.focusGoalForContext(ctx);
+      expect(controller.getRecentRuns()).toHaveLength(9);
+      expect(controller.getSessionRuns()).toHaveLength(9);
+      expect(controller.getGoldilocksStatus()).toMatchObject({
+        backoffActive: false,
+        abortStreak: 9,
+        effectiveP: 0.35,
+      });
+
+      // Live append (no re-scan): 10th consecutive adaptive abort.
+      const listSpy = vi.spyOn(storage, "listLogs");
+      const tenth = makeRunLog(9, goal, {
+        aborted: true,
+        kind: "adaptive",
+        startedAt: t0 + 9_500,
+      });
+      await storage.saveLog(tenth);
+      await controller.handleLogSaved(tenth);
+      await controller.handleLogSaved(tenth); // deduped
+      expect(listSpy).not.toHaveBeenCalled();
+      expect(controller.getRecentRuns()).toHaveLength(10);
+      expect(controller.getGoldilocksStatus()).toEqual({
+        effectiveP: 0.2,
+        backoffActive: true,
+        reason: "abort_streak",
+        abortStreak: 10,
+      });
+
+      // A fresh lock now rolls under backoff, still "adaptive".
+      controller.setCachedDiagnostics(goalKey, makeDiagnostics());
+      const lock = controller.beginTestRun({
+        ...ctx,
+        words: SAMPLE_WORDS,
+        initialCount: 5,
+      });
+      expect(lock?.kind).toBe("adaptive");
+      expect(lock?.p).toBe(0.2);
+      expect(controller.getColdStartProgress()).toEqual({
+        completedCount: 12,
+        requiredCount: 5,
+      });
+    });
+
+    it("re-rolls an adaptive lock at p=0.20 after 10 Tab aborts", () => {
+      const now = 1_796_000_000_000;
+      const { controller, goalKey } = setup(() => now);
+      controller.setCachedDiagnostics(goalKey, makeDiagnostics());
+      const begin = (): ReturnType<typeof controller.beginTestRun> =>
+        controller.beginTestRun({
+          ...ctx,
+          words: SAMPLE_WORDS,
+          initialCount: 5,
+        });
+      const first = begin();
+      expect(first?.kind).toBe("adaptive");
+      expect(first?.p).toBe(0.35);
+      let lock = first;
+      for (let i = 0; i < 10; i += 1) {
+        controller.recordAborted();
+        lock = begin();
+      }
+      expect(lock?.kind).toBe("adaptive");
+      expect(lock?.p).toBe(0.2);
+      expect(controller.getSessionState().abortStreak).toBe(0);
+    });
+
+    it("flags CNS fatigue on a trailing abort streak and resets after 30 min idle", async () => {
+      const t0 = 1_796_000_000_000;
+      let now = t0;
+      const { controller, goal } = setup(() => now);
+      for (let i = 0; i < 20; i += 1) {
+        const log = makeRunLog(i, goal, {
+          aborted: i >= 8,
+          kind: "probe",
+          startedAt: t0 + i * 1000,
+        });
+        now = log.startedAt + 500;
+        await controller.handleLogSaved(log);
+      }
+      expect(controller.getCnsFatigueStatus()).toEqual({
+        fatigued: true,
+        reason: "abort_streak",
+      });
+      controller.dismissCnsNudge();
+      expect(controller.isCnsNudgeDismissed()).toBe(true);
+
+      now += DEFAULT_ADAPTIVE_POLICY.sessionIdleMs;
+      expect(controller.getSessionRuns()).toHaveLength(0);
+      expect(controller.getCnsFatigueStatus().fatigued).toBe(false);
     });
   });
 });

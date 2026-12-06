@@ -148,7 +148,7 @@ describe("AnalysisPage", () => {
     });
   });
 
-  it("renders boundary medians, default-off adaptive toggle, and opt-in X-Ray breakdown", async () => {
+  it("renders boundary medians, default-on adaptive toggle, and opt-in X-Ray breakdown", async () => {
     const adaptiveLog: RawLogV1_1 = {
       ...makeLogWithError(),
       adaptive: {
@@ -165,7 +165,7 @@ describe("AnalysisPage", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Adaptive Engine")).toBeInTheDocument();
-      expect(screen.getByText("Adaptive: OFF")).toBeInTheDocument();
+      expect(screen.getByText("Adaptive: ON")).toBeInTheDocument();
       expect(screen.getByText("Show X-Ray")).toBeInTheDocument();
     });
 
@@ -180,8 +180,18 @@ describe("AnalysisPage", () => {
     // X-Ray is opt-in (collapsed by default).
     expect(screen.queryByText("Current Session Lock")).not.toBeInTheDocument();
 
-    // Flip adaptive engine ON.
-    fireEvent.click(screen.getByRole("switch"));
+    // Explicit opt-out persists "false", then flip back ON.
+    const adaptiveSwitch = screen.getByRole("switch", {
+      name: "Toggle adaptive word selection",
+    });
+    fireEvent.click(adaptiveSwitch);
+    await waitFor(() => {
+      expect(screen.getByText("Adaptive: OFF")).toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem(ADAPTIVE_ENABLED_STORAGE_KEY)).toBe(
+      "false",
+    );
+    fireEvent.click(adaptiveSwitch);
     await waitFor(() => {
       expect(screen.getByText("Adaptive: ON")).toBeInTheDocument();
     });

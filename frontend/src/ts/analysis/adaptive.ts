@@ -1,8 +1,11 @@
 import {
+  align,
   attribute,
   buildWordlistIndex,
   createWordPicker,
   DEFAULT_ADAPTIVE_POLICY,
+  evaluateCnsFatigue,
+  evaluateGoldilocks,
   evaluateMilestones,
   INITIAL_ADAPTIVE_SESSION,
   makeGoalKey,
@@ -13,11 +16,14 @@ import {
   type AdaptiveKind,
   type AdaptiveLock,
   type AdaptivePolicyConfig,
+  type AdaptiveRunRecord,
   type AdaptiveSessionState,
   type AdaptiveTarget,
   type AdaptiveTestMeta,
+  type CnsFatigueResult,
   type ConfidenceLevel,
   type GoalSpec,
+  type GoldilocksResult,
   type Milestone,
   type MilestoneBaseline,
   type OverallDiagnostics,
@@ -39,6 +45,16 @@ export const ADAPTIVE_LAST_RUN_STORAGE_KEY = "beavertype:adaptiveLastRun_v1";
 export const MILESTONE_BASELINES_STORAGE_KEY =
   "beavertype:milestoneBaselines_v1";
 export const ADAPTIVE_XRAY_OPEN_STORAGE_KEY = "beavertype:adaptiveXRayOpen";
+export const REVEAL_TARGET_ON_RESULT_STORAGE_KEY =
+  "beavertype:revealTargetOnResult";
+
+/** Recent runs kept per goal: Goldilocks window (15) x 2 kinds, plus trend headroom. */
+const MAX_RECENT_RUNS_PER_GOAL = 60;
+// ponytail: capped; the early CNS window only needs the session's first 15 runs.
+const MAX_SESSION_RUNS = 500;
+/** Logs (newest first) scanned once, async, to hydrate run history. */
+const HYDRATE_LOG_LIMIT = 300;
+const HYDRATE_YIELD_EVERY = 20;
 
 const MAX_CACHED_WORDLIST_INDEXES = 8;
 
@@ -78,6 +94,8 @@ export type BeginAdaptiveRunInput = CaptureTestContext & {
 };
 
 export type TargetDiagnosticSnapshot = {
+  /** 1-based rank in the goal's bottleneck list when the lock was taken. */
+  rank?: number;
   effectiveCostMs: number;
   estimatedWpmGain: number;
   ceilingMs: number;
@@ -103,6 +121,30 @@ export type ResultMilestoneBanner = {
   milestone: Milestone;
   goalKey: string;
   logId: string;
+};
+
+/** A finished run (engine record + what the probe-vs-adaptive trend needs). */
+export type AdaptiveRunSample = Omit<AdaptiveRunRecord, "kind"> & {
+  kind: AdaptiveKind | "free";
+  logId: string;
+  startedAt: number;
+  /** Net WPM (correct chars / 5 over active duration); completed runs only. */
+  wpm?: number;
+};
+
+export type ColdStartProgress = {
+  completedCount: number;
+  requiredCount: number;
+};
+
+export type LastTestTargetSummary = {
+  kind: AdaptiveKind;
+  p: number;
+  targets: {
+    transition: string;
+    rank: number | null;
+    estimatedWpmGain: number | null;
+  }[];
 };
 
 type ActiveAdaptiveRun = {
@@ -131,6 +173,20 @@ export type AdaptiveControllerOptions = {
 export type AdaptiveController = {
   isEnabled: () => boolean;
   setEnabled: (enabled: boolean) => void;
+  isRevealTargetOnResult: () => boolean;
+  setRevealTargetOnResult: (enabled: boolean) => void;
+  /** Points the status getters at this context's goal and hydrates run history (async, once). */
+  focusGoalForContext: (ctx: CaptureTestContext) => Promise<void>;
+  /** Recent runs (oldest -> newest) of the focused goal. */
+  getRecentRuns: () => readonly AdaptiveRunSample[];
+  /** Current session's runs (oldest -> newest); empty after 30 min idle. */
+  getSessionRuns: () => readonly AdaptiveRunSample[];
+  getGoldilocksStatus: () => GoldilocksResult;
+  getCnsFatigueStatus: () => CnsFatigueResult;
+  getColdStartProgress: () => ColdStartProgress;
+  getLastTestTargetSummary: () => LastTestTargetSummary | null;
+  isCnsNudgeDismissed: () => boolean;
+  dismissCnsNudge: () => void;
   getSessionState: () => AdaptiveSessionState;
   getActiveLock: () => AdaptiveLock | null;
   getActiveAdaptiveMeta: () => AdaptiveTestMeta | undefined;
@@ -354,6 +410,7 @@ function loadLastRun(
             val["confidence"] === "high")
         ) {
           targetDiagnostics[tr] = {
+            ...(typeof val["rank"] === "number" ? { rank: val["rank"] } : {}),
             effectiveCostMs: val["effectiveCostMs"],
             estimatedWpmGain: val["estimatedWpmGain"],
             ceilingMs: val["ceilingMs"],
@@ -434,6 +491,7 @@ function snapshotTargetDiagnostics(
     const item = byTransition.get(target.transition);
     if (item !== undefined) {
       out[target.transition] = {
+        rank: diagnostics.bottlenecks.indexOf(item) + 1,
         effectiveCostMs: item.effectiveCostMs,
         estimatedWpmGain: item.estimatedWpmGain,
         ceilingMs: item.ceilingMs,
@@ -444,6 +502,54 @@ function snapshotTargetDiagnostics(
     }
   }
   return out;
+}
+
+function goalKeyOf(goal: GoalSpec): string {
+  return makeGoalKey({
+    goalId: goal.id,
+    mode: goal.mode,
+    mode2: goal.mode2,
+    language: goal.language,
+  });
+}
+
+/** Per-run accuracy / IKI / WPM for Goldilocks, CNS fatigue and the trend view. */
+export function toRunSample(log: RawLogV1_1): AdaptiveRunSample {
+  const base: AdaptiveRunSample = {
+    kind: log.adaptive?.kind ?? "free",
+    aborted: log.aborted,
+    logId: log.logId,
+    startedAt: log.startedAt,
+  };
+  if (log.aborted) return base;
+  try {
+    const { typedChars, correctChars, activeDurationMs } = align(log).summary;
+    if (typedChars === 0 || activeDurationMs <= 0) return base;
+    return {
+      ...base,
+      accuracy: correctChars / typedChars,
+      meanIkiMs: activeDurationMs / Math.max(1, typedChars - 1),
+      wpm: correctChars / 5 / (activeDurationMs / 60_000),
+    };
+  } catch {
+    return base;
+  }
+}
+
+function engineRuns(runs: readonly AdaptiveRunSample[]): AdaptiveRunRecord[] {
+  // ponytail: "free" runs (engine off / ineligible) are not engine evidence.
+  return runs.filter(
+    (r): r is AdaptiveRunSample & { kind: AdaptiveKind } => r.kind !== "free",
+  );
+}
+
+function pushCapped<T>(arr: T[], item: T, cap: number): void {
+  arr.push(item);
+  if (arr.length > cap) arr.shift();
+}
+
+async function yieldToMain(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function wordlistCacheKey(language: string, wordCount: number): string {
@@ -479,8 +585,11 @@ export function createAdaptiveController(
   const loadLanguageWords =
     options.loadLanguageWords ?? defaultLoadLanguageWords;
 
+  // Default ON; only an explicit "false" opts out.
   const readInitialEnabled = (): boolean =>
-    safeGetItem(localStore, ADAPTIVE_ENABLED_STORAGE_KEY) === "true";
+    safeGetItem(localStore, ADAPTIVE_ENABLED_STORAGE_KEY) !== "false";
+  const readInitialReveal = (): boolean =>
+    safeGetItem(localStore, REVEAL_TARGET_ON_RESULT_STORAGE_KEY) === "true";
 
   const [enabledSignal, setEnabledSignal] =
     createSignal<boolean>(readInitialEnabled());
@@ -492,6 +601,20 @@ export function createAdaptiveController(
     createSignal<LastAdaptiveRunInfo | null>(loadLastRun(sessionStore));
   const [activeMilestoneSignal, setActiveMilestoneSignal] =
     createSignal<ResultMilestoneBanner | null>(null);
+  const [revealSignal, setRevealSignal] =
+    createSignal<boolean>(readInitialReveal());
+  const [focusedGoalKey, setFocusedGoalKey] = createSignal<string | null>(null);
+  /** Bumped whenever run history or cached diagnostics change (arrays mutate in place). */
+  const [runsVersion, setRunsVersion] = createSignal(0);
+  const bumpRuns = (): void => {
+    setRunsVersion((v) => v + 1);
+  };
+  const [cnsDismissed, setCnsDismissed] = createSignal(false);
+
+  const runsByGoal = new Map<string, AdaptiveRunSample[]>();
+  let sessionRuns: AdaptiveRunSample[] = [];
+  const seenLogIds = new Set<string>();
+  let hydration: Promise<void> | null = null;
 
   let activeRun: ActiveAdaptiveRun | null = null;
   let shownMilestonesThisSession = 0;
@@ -562,24 +685,161 @@ export function createAdaptiveController(
     diagnostics: OverallDiagnostics,
   ): void {
     diagnosticsCache.set(goalKey, diagnostics);
+    bumpRuns();
+  }
+
+  function appendSessionRun(sample: AdaptiveRunSample): void {
+    const last = sessionRuns[sessionRuns.length - 1];
+    if (
+      last !== undefined &&
+      sample.startedAt - last.startedAt >= policy.sessionIdleMs
+    ) {
+      sessionRuns = [];
+      setCnsDismissed(false);
+    }
+    pushCapped(sessionRuns, sample, MAX_SESSION_RUNS);
+  }
+
+  /** O(1) append of one finished run (deduped by logId). */
+  function appendRun(goalKey: string, sample: AdaptiveRunSample): void {
+    if (seenLogIds.has(sample.logId)) return;
+    seenLogIds.add(sample.logId);
+    let ring = runsByGoal.get(goalKey);
+    if (ring === undefined) {
+      ring = [];
+      runsByGoal.set(goalKey, ring);
+    }
+    pushCapped(ring, sample, MAX_RECENT_RUNS_PER_GOAL);
+    appendSessionRun(sample);
+    bumpRuns();
+  }
+
+  /**
+   * One async pass over local logs (never on the Tab path): seeds every goal's
+   * ring and the current session, keeping runs appended while it was running.
+   */
+  async function ensureHydrated(): Promise<void> {
+    hydration ??= (async (): Promise<void> => {
+      const { logs } = await storage.listLogs({ limit: HYDRATE_LOG_LIMIT });
+      const byGoal = new Map<string, AdaptiveRunSample[]>();
+      const session: AdaptiveRunSample[] = [];
+      let sessionOpen = true;
+      let sessionCursor = nowFn();
+      // Newest first.
+      for (let i = 0; i < logs.length; i += 1) {
+        const log = logs[i];
+        if (log === undefined || seenLogIds.has(log.logId)) continue;
+        if (i > 0 && i % HYDRATE_YIELD_EVERY === 0) await yieldToMain();
+        const key = goalKeyOf(log.goal);
+        let list = byGoal.get(key);
+        if (list === undefined) {
+          list = [];
+          byGoal.set(key, list);
+        }
+        const needGoal = list.length < MAX_RECENT_RUNS_PER_GOAL;
+        sessionOpen &&=
+          sessionCursor - log.startedAt < policy.sessionIdleMs &&
+          session.length < MAX_SESSION_RUNS;
+        if (!needGoal && !sessionOpen) continue;
+        const sample = toRunSample(log);
+        if (needGoal) list.push(sample);
+        if (sessionOpen) {
+          session.push(sample);
+          sessionCursor = log.startedAt;
+        }
+      }
+      for (const [key, older] of byGoal) {
+        const merged = [...older.reverse(), ...(runsByGoal.get(key) ?? [])];
+        for (const r of merged) seenLogIds.add(r.logId);
+        runsByGoal.set(key, merged.slice(-MAX_RECENT_RUNS_PER_GOAL));
+      }
+      sessionRuns = [...session.reverse(), ...sessionRuns].slice(
+        -MAX_SESSION_RUNS,
+      );
+      bumpRuns();
+    })().catch((err: unknown) => {
+      hydration = null;
+      console.error("Failed to hydrate adaptive run history", err);
+    });
+    await hydration;
+  }
+
+  /** Session runs, or none once the session idled out. */
+  function currentSessionRuns(): AdaptiveRunSample[] {
+    const last = sessionRuns[sessionRuns.length - 1];
+    if (last === undefined) return sessionRuns;
+    return nowFn() - last.startedAt >= policy.sessionIdleMs ? [] : sessionRuns;
+  }
+
+  function focusedRing(): AdaptiveRunSample[] {
+    runsVersion();
+    const key = focusedGoalKey();
+    return key === null ? [] : (runsByGoal.get(key) ?? []);
+  }
+
+  async function focusGoalForContext(ctx: CaptureTestContext): Promise<void> {
+    setFocusedGoalKey(goalKeyOf(resolveGoalForCapture(ctx)));
+    await ensureHydrated();
+  }
+
+  function getGoldilocksStatus(): GoldilocksResult {
+    return evaluateGoldilocks(engineRuns(focusedRing()), policy);
+  }
+
+  function getCnsFatigueStatus(): CnsFatigueResult {
+    runsVersion();
+    return evaluateCnsFatigue(engineRuns(currentSessionRuns()), policy);
+  }
+
+  function getColdStartProgress(): ColdStartProgress {
+    const ring = focusedRing();
+    const key = focusedGoalKey();
+    const diag = key === null ? undefined : diagnosticsCache.get(key);
+    return {
+      completedCount:
+        diag?.completedTests ?? ring.filter((r) => !r.aborted).length,
+      requiredCount: policy.coldStartCompletedTests,
+    };
+  }
+
+  function getLastTestTargetSummary(): LastTestTargetSummary | null {
+    const run = lastRunSignal();
+    if (run === null) return null;
+    return {
+      kind: run.kind,
+      p: run.p,
+      targets: run.targets.map((t) => {
+        const snap = run.targetDiagnostics[t.transition];
+        return {
+          transition: t.transition,
+          rank: snap?.rank ?? null,
+          estimatedWpmGain: snap?.estimatedWpmGain ?? null,
+        };
+      }),
+    };
+  }
+
+  function setRevealTargetOnResult(enabled: boolean): void {
+    setRevealSignal(enabled);
+    safeSetItem(
+      localStore,
+      REVEAL_TARGET_ON_RESULT_STORAGE_KEY,
+      enabled ? "true" : "false",
+    );
   }
 
   async function refreshDiagnosticsForGoal(
     goal: GoalSpec,
     words?: readonly string[],
   ): Promise<OverallDiagnostics> {
-    const goalKey = makeGoalKey({
-      goalId: goal.id,
-      mode: goal.mode,
-      mode2: goal.mode2,
-      language: goal.language,
-    });
+    const goalKey = goalKeyOf(goal);
 
     const existing = inflightRefreshes.get(goalKey);
     if (existing !== undefined) {
       return existing;
     }
 
+    void ensureHydrated();
     const work = (async (): Promise<OverallDiagnostics> => {
       const [stats, loadedWords] = await Promise.all([
         storage.getCachedStats(goal.id ?? null),
@@ -593,7 +853,7 @@ export function createAdaptiveController(
           ? [...loadedWords]
           : undefined;
       const diag = attribute(stats, goal, { wordlist });
-      diagnosticsCache.set(goalKey, diag);
+      setCachedDiagnostics(goalKey, diag);
       return diag;
     })().finally(() => {
       inflightRefreshes.delete(goalKey);
@@ -656,12 +916,7 @@ export function createAdaptiveController(
     }
 
     const goal = resolveGoalForCapture(input);
-    const goalKey = makeGoalKey({
-      goalId: goal.id,
-      mode: goal.mode,
-      mode2: goal.mode2,
-      language: goal.language,
-    });
+    const goalKey = goalKeyOf(goal);
 
     // Zero-jank guarantee: NEVER run align() or attribute() on test start / Tab restart.
     const cachedDiag = diagnosticsCache.get(goalKey);
@@ -671,6 +926,7 @@ export function createAdaptiveController(
     const diagnostics = cachedDiag ?? EMPTY_DIAGNOSTICS;
 
     const now = nowFn();
+    // In-memory rings only: no IndexedDB on Tab restart.
     const { state, lock } = resolveSession(sessionStateSignal(), {
       goalKey,
       now,
@@ -678,8 +934,11 @@ export function createAdaptiveController(
       index,
       policy,
       rng,
+      recentRuns: engineRuns(runsByGoal.get(goalKey) ?? []),
+      sessionRuns: engineRuns(currentSessionRuns()),
     });
     persistSession(state);
+    setFocusedGoalKey(goalKey);
 
     // Always create a fresh WordPicker so Tab restarts re-sample fresh words
     // while keeping (kind, targets, p) locked.
@@ -777,17 +1036,13 @@ export function createAdaptiveController(
   }
 
   async function handleLogSaved(log: RawLogV1_1): Promise<Milestone | null> {
+    const goalKey = goalKeyOf(log.goal);
+    appendRun(goalKey, toRunSample(log));
     const diag = await refreshDiagnosticsForGoal(log.goal);
     if (log.aborted) {
       return null;
     }
 
-    const goalKey = makeGoalKey({
-      goalId: log.goal.id,
-      mode: log.goal.mode,
-      mode2: log.goal.mode2,
-      language: log.goal.language,
-    });
     const now = nowFn();
     const allBaselines = loadAllMilestoneBaselines(localStore);
     const currentBaseline = allBaselines[goalKey] ?? {};
@@ -826,12 +1081,21 @@ export function createAdaptiveController(
     latestWordsByLanguage.clear();
     diagnosticsCache.clear();
     inflightRefreshes.clear();
+    runsByGoal.clear();
+    sessionRuns = [];
+    seenLogIds.clear();
+    hydration = null;
+    setFocusedGoalKey(null);
+    setCnsDismissed(false);
+    setRevealSignal(false);
+    bumpRuns();
     safeRemoveItem(localStore, ADAPTIVE_ENABLED_STORAGE_KEY);
+    safeRemoveItem(localStore, REVEAL_TARGET_ON_RESULT_STORAGE_KEY);
     safeRemoveItem(localStore, MILESTONE_BASELINES_STORAGE_KEY);
     safeRemoveItem(localStore, ADAPTIVE_XRAY_OPEN_STORAGE_KEY);
     safeRemoveItem(sessionStore, ADAPTIVE_SESSION_STORAGE_KEY);
     safeRemoveItem(sessionStore, ADAPTIVE_LAST_RUN_STORAGE_KEY);
-    setEnabledSignal(false);
+    setEnabledSignal(true);
     setSessionStateSignal({ ...INITIAL_ADAPTIVE_SESSION });
     setActiveLockSignal(null);
     setLastRunSignal(null);
@@ -841,6 +1105,20 @@ export function createAdaptiveController(
   return {
     isEnabled: enabledSignal,
     setEnabled,
+    isRevealTargetOnResult: revealSignal,
+    setRevealTargetOnResult,
+    focusGoalForContext,
+    getRecentRuns: () => focusedRing().slice(),
+    getSessionRuns: () => {
+      runsVersion();
+      return currentSessionRuns().slice();
+    },
+    getGoldilocksStatus,
+    getCnsFatigueStatus,
+    getColdStartProgress,
+    getLastTestTargetSummary,
+    isCnsNudgeDismissed: cnsDismissed,
+    dismissCnsNudge: () => setCnsDismissed(true),
     getSessionState: sessionStateSignal,
     getActiveLock: activeLockSignal,
     getActiveAdaptiveMeta,
