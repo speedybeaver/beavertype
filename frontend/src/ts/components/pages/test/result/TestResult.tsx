@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/solid-router";
 import { format } from "date-fns/format";
-import { JSXElement, onMount, Show } from "solid-js";
+import { createSignal, JSXElement, onMount, Show } from "solid-js";
 
 import { isAuthenticated } from "../../../../auth/state";
 import { useRefWithUtils } from "../../../../hooks/useRefWithUtils";
@@ -15,10 +15,14 @@ import { scrollToCenterOrTop } from "../../../../utils/misc";
 import { Button } from "../../../common/Button";
 import { Fa } from "../../../common/Fa";
 import { UserFlags } from "../../../common/UserFlags";
+import { KeycapCutsceneModal } from "../../analysis/KeycapCutsceneModal";
 import { ResultButtons } from "./ResultButtons";
 import { ResultChart } from "./ResultChart";
 import { ResultMainStats } from "./ResultMainStats";
-import { ResultMilestoneCallout } from "./ResultMilestoneCallout";
+import {
+  ResultMilestoneCallout,
+  type CollisionReplayPayload,
+} from "./ResultMilestoneCallout";
 import { ResultReplay } from "./ResultReplay";
 import { ResultSecondaryStats } from "./ResultSecondaryStats";
 import { ResultWordsHistory } from "./ResultWordsHistory";
@@ -32,6 +36,8 @@ export function TestResult(props: {
   ref?: (el: HTMLDivElement) => void;
 }): JSXElement {
   let prefocusRef: HTMLDivElement | undefined;
+  const [collisionCutscene, setCollisionCutscene] =
+    createSignal<CollisionReplayPayload | null>(null);
 
   onMount(() => prefocusRef?.focus({ preventScroll: true }));
 
@@ -91,7 +97,9 @@ export function TestResult(props: {
                 />
               </div>
               <ResultSecondaryStats result={test().completedEvent} />
-              <ResultMilestoneCallout />
+              <ResultMilestoneCallout
+                onReplayCollision={(payload) => setCollisionCutscene(payload)}
+              />
               <ResultWordsHistory eventLog={test().eventLog} />
               <ResultReplay />
               <RetrySavingButton />
@@ -106,6 +114,20 @@ export function TestResult(props: {
 
             <Watermark />
           </div>
+        )}
+      </Show>
+      <Show when={collisionCutscene()}>
+        {(payload) => (
+          <KeycapCutsceneModal
+            clip={payload().clip}
+            keyLabels={payload().keyLabels}
+            keyToClique={payload().graph.keyToClique}
+            cliques={payload().graph.cliques}
+            onClose={() => {
+              setCollisionCutscene(null);
+              prefocusRef?.focus({ preventScroll: true });
+            }}
+          />
         )}
       </Show>
     </div>

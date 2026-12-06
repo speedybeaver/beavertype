@@ -76,7 +76,7 @@ describe("AnalysisPage", () => {
     const log = makeLogWithError();
     await analysisStorage.saveLog(log);
 
-    render(() => <AnalysisPage />);
+    const { container } = render(() => <AnalysisPage />);
     // Switch to All logs so the untagged sample log is shown
     setActiveGoalId(null);
 
@@ -101,6 +101,50 @@ describe("AnalysisPage", () => {
     fireEvent.click(screen.getByText("Raw JSON"));
     await waitFor(() => {
       expect(screen.getByText("RawLogV1_1 JSON")).toBeInTheDocument();
+    });
+
+    // Clicking a word button in TraceInspector opens KeycapCutsceneModal via extractWordCutsceneClip.
+    const wordBtn = container.querySelector('[data-trace-word-index="0"]');
+    expect(wordBtn).not.toBeNull();
+    fireEvent.click(wordBtn as Element);
+    await waitFor(() => {
+      expect(screen.getByText("Keycap Cutscene")).toBeInTheDocument();
+    });
+
+    // Escape dismisses cutscene modal immediately.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Keycap Cutscene")).not.toBeInTheDocument();
+    });
+  });
+
+  it("mounts EmpiricalHandMap and extracts cutscenes lazily on bottleneck replay click", async () => {
+    const log = makeLogWithError();
+    await analysisStorage.saveLog(log);
+
+    const { container } = render(() => <AnalysisPage />);
+    setActiveGoalId(null);
+
+    await waitFor(() => {
+      expect(screen.getByText("Empirical Hand Map")).toBeInTheDocument();
+      expect(screen.getAllByText("▶ 0.3x Replay").length).toBeGreaterThan(0);
+    });
+
+    // Modal is never open on mount.
+    expect(
+      container.querySelector('[data-ui-element="keycapCutsceneModal"]'),
+    ).toBeNull();
+
+    // Clicking a bottleneck row's 0.3x Replay lazily extracts clip and opens modal.
+    const replayButtons = screen.getAllByText("▶ 0.3x Replay");
+    fireEvent.click(replayButtons[0] as Element);
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-ui-element="keycapCutsceneModal"]'),
+      ).not.toBeNull();
     });
   });
 
