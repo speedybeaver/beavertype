@@ -1,4 +1,5 @@
 import { SPACE_TOKEN } from "../align";
+import { wordChunks } from "../stats";
 import type { OverallDiagnostics } from "../types";
 import {
   DEFAULT_ADAPTIVE_POLICY,
@@ -11,9 +12,9 @@ export type WordlistIndex = {
   words: readonly string[];
   /** wordLength -> word indices. */
   byLength: ReadonlyMap<number, readonly number[]>;
-  /** transition -> wordLength -> word indices (intra-word bigrams plus "␣c" / "c␣" boundaries). */
+  /** feature -> wordLength -> word indices (bigrams, "␣c" / "c␣" boundaries, and 3-char chunks "abc" / "␣ab" / "ab␣"). */
   byTransition: ReadonlyMap<string, ReadonlyMap<number, readonly number[]>>;
-  /** transition -> distinct candidate words across all lengths. */
+  /** feature -> distinct candidate words across all lengths. */
   poolSize: ReadonlyMap<string, number>;
 };
 
@@ -46,7 +47,9 @@ export function buildWordlistIndex(words: readonly string[]): WordlistIndex {
     const len = word.length;
     if (len === 0) return;
     push(byLength, len, i);
-    for (const tr of wordTransitions(word)) {
+    const features = wordTransitions(word);
+    for (const chunk of wordChunks(word)) features.add(chunk);
+    for (const tr of features) {
       let lens = byTransition.get(tr);
       if (lens === undefined) {
         lens = new Map<number, number[]>();
@@ -72,15 +75,21 @@ export function minPoolSizeFor(
 export type SelectTargetsOptions = {
   policy?: AdaptivePolicyConfig;
   rng?: Rng;
-  /** Holdout seam (Phase 3 crossover); unused in Draft 1. */
+  /** Holdout seam (Phase 3 crossover); unused in Draft 2. */
   excludedTargets?: ReadonlySet<string>;
 };
 
+/** True when one feature contains the other ("ing" ⊃ "ng", "␣th" ⊃ "␣t"): never bundle both. */
+function overlapsConstituent(a: string, b: string): boolean {
+  return a.includes(b) || b.includes(a);
+}
+
 /**
- * Picks up to maxTargets bottlenecks, sampled without replacement by
- * estimatedWpmGain plus an exploration bonus for low-confidence transitions.
- * Transitions with fewer than minPoolSize candidate words are skipped.
- * Returns [] when fewer than minTargets qualify.
+ * Picks up to maxTargets bottlenecks (at most maxChunkTargets 3-char chunks),
+ * sampled without replacement by estimatedWpmGain plus an exploration bonus
+ * for low-confidence transitions. Features with fewer than minPoolSize
+ * candidate words are skipped, and a pick drops every candidate that shares
+ * a constituent with it. Returns [] when fewer than minTargets qualify.
  */
 export function selectTargets(
   diagnostics: OverallDiagnostics,
@@ -91,20 +100,34 @@ export function selectTargets(
   const rng = options.rng ?? Math.random;
   const minPool = minPoolSizeFor(index, policy);
 
-  const candidates: AdaptiveTarget[] = [];
+  let candidates: AdaptiveTarget[] = [];
   for (const b of diagnostics.bottlenecks) {
     if (options.excludedTargets?.has(b.transition) === true) continue;
     if ((index.poolSize.get(b.transition) ?? 0) < minPool) continue;
+    // Chunks only enter attribute()'s list with non-low confidence; never explore them.
+    const isChunk = b.featureKind === "chunk";
     const weight =
       Math.max(0, b.estimatedWpmGain) +
-      (b.confidence === "low" ? policy.sparsePairExplorationWeight : 0);
+      (b.confidence === "low" && !isChunk
+        ? policy.sparsePairExplorationWeight
+        : 0);
     if (weight > 0) candidates.push({ transition: b.transition, weight });
   }
   if (candidates.length < policy.minTargets) return [];
 
+  const isChunkKey = (t: string): boolean => Array.from(t).length === 3;
   const picked: AdaptiveTarget[] = [];
+  let chunkCount = 0;
   while (picked.length < policy.maxTargets && candidates.length > 0) {
-    picked.push(...candidates.splice(weightedIndex(candidates, rng), 1));
+    const [pick] = candidates.splice(weightedIndex(candidates, rng), 1);
+    if (pick === undefined) break;
+    picked.push(pick);
+    if (isChunkKey(pick.transition)) chunkCount += 1;
+    candidates = candidates.filter(
+      (c) =>
+        !overlapsConstituent(c.transition, pick.transition) &&
+        !(chunkCount >= policy.maxChunkTargets && isChunkKey(c.transition)),
+    );
   }
   return picked;
 }

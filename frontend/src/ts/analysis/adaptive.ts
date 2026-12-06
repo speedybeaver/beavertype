@@ -306,7 +306,16 @@ function loadSessionState(store: KeyValueStorage | null): AdaptiveSessionState {
     if (lockRaw !== null && lock === null) {
       return { ...INITIAL_ADAPTIVE_SESSION };
     }
-    return { goalKey, lock, lastActivityAt };
+    const abortStreak = parsed["abortStreak"];
+    return {
+      goalKey,
+      lock,
+      lastActivityAt,
+      abortStreak:
+        typeof abortStreak === "number" && Number.isFinite(abortStreak)
+          ? abortStreak
+          : 0,
+    };
   } catch {
     return { ...INITIAL_ADAPTIVE_SESSION };
   }

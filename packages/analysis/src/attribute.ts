@@ -3,15 +3,17 @@ import type {
   BiomechanicalClass,
   BottleneckItem,
   ClassificationSource,
+  CollapsedChunkStats,
   CollapsedTransitionStats,
   ConfidenceLevel,
   GoalSpec,
   OverallDiagnostics,
+  PrimaryCause,
   WindowedStats,
 } from "./types";
 import { makeTransitionKey, SPACE_TOKEN } from "./align";
 import { median, percentile, round2 } from "./math";
-import { collapseWindowedStats } from "./stats";
+import { collapseWindowedStats, wordChunks } from "./stats";
 
 type Hand = "L" | "R";
 type Finger = "L4" | "L3" | "L2" | "L1" | "R1" | "R2" | "R3" | "R4";
@@ -105,6 +107,44 @@ export const DEFAULT_MIN_EMPIRICAL_SAMPLES = 10;
 const DEFAULT_BOTTLENECK_LIMIT = 50;
 const MS_PER_CHAR_TO_WPM = 12_000; // 60_000 ms/min / 5 chars/word
 const Z_90 = 1.645;
+/** Pseudo-count of the recovery-time prior in empirical-Bayes imputation. */
+const RECOVERY_PRIOR_STRENGTH = 5;
+/** Chunks need this many clean reps before entering the ranked list (confidence !== "low"). */
+const MIN_CHUNK_CLEAN_N = 5;
+
+/**
+ * Empirical-Bayes recovery time imputed for unrecovered errors: the user's own
+ * mean recovery shrunk toward clamp(200 + 5 * medianIki, 350, 1200).
+ */
+export function imputeRecoveryMs(
+  globalRecoverySumMs: number,
+  globalRecoveryN: number,
+  medianIkiMs: number,
+): number {
+  const prior = Math.min(1200, Math.max(350, 200 + 5 * medianIkiMs));
+  return (
+    (globalRecoverySumMs + RECOVERY_PRIOR_STRENGTH * prior) /
+    (globalRecoveryN + RECOVERY_PRIOR_STRENGTH)
+  );
+}
+
+function primaryCauseFor(
+  t: CollapsedTransitionStats,
+  bioClass: BiomechanicalClass,
+): PrimaryCause {
+  const slowSkips = t.nOmitSlowBridge ?? 0;
+  if (slowSkips > 0 && slowSkips * 2 >= t.errs) return "skip";
+  if (t.nTrans > 0 && t.nTrans * 2 >= t.errs) {
+    if (t.isWordBoundary) return "boundary_race";
+    return (t.nTransALate ?? 0) * 2 > t.nTrans
+      ? "upstream_drag"
+      : "rollover_race";
+  }
+  if (t.isWordBoundary) {
+    return t.n > 0 && t.errs / t.n >= 0.05 ? "boundary_race" : "hesitation";
+  }
+  return bioClass === "same-finger" ? "hop" : "hesitation";
+}
 
 /**
  * Outcome-first biomechanical classification from a transition's own clean
@@ -201,7 +241,19 @@ export function classifyTransition(
 export function computeWordlistFrequencies(
   words: readonly string[],
 ): Record<string, number> {
+  return countWordlistFeatures(words).transitions;
+}
+
+/**
+ * Transition shares (summing to 1) plus 3-char chunk shares on the same
+ * per-transition denominator, so a chunk share reads as "fraction of keystrokes".
+ */
+function countWordlistFeatures(words: readonly string[]): {
+  transitions: Record<string, number>;
+  chunks: Record<string, number>;
+} {
   const counts: Record<string, number> = {};
+  const chunkCounts: Record<string, number> = {};
   let total = 0;
 
   for (const rawWord of words) {
@@ -233,17 +285,22 @@ export function computeWordlistFrequencies(
       counts[endKey] = (counts[endKey] ?? 0) + 1;
       total += 1;
     }
+
+    for (const chunk of wordChunks(word)) {
+      chunkCounts[chunk] = (chunkCounts[chunk] ?? 0) + 1;
+    }
   }
 
   if (total === 0) {
-    return {};
+    return { transitions: {}, chunks: {} };
   }
 
-  const normalized: Record<string, number> = {};
-  for (const [key, count] of Object.entries(counts)) {
-    normalized[key] = count / total;
-  }
-  return normalized;
+  const scale = (raw: Record<string, number>): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const [key, count] of Object.entries(raw)) out[key] = count / total;
+    return out;
+  };
+  return { transitions: scale(counts), chunks: scale(chunkCounts) };
 }
 
 function normalizeFrequencies(
@@ -400,8 +457,12 @@ export function attribute(
   let totalFlightMs = 0;
   let totalFlightN = 0;
   let maxTransitionRolloverRatio = 0;
+  let globalRecoverySumMs = 0;
+  let globalRecoveryN = 0;
 
   for (const [, t] of entries) {
+    globalRecoverySumMs += t.errRecoveryMs;
+    globalRecoveryN += t.errRecoveryN;
     totalWeightedN += t.n;
     totalRawTransitions += t.rawN;
     totalRolloverCount += t.rolloverCount;
@@ -422,6 +483,18 @@ export function attribute(
     (overallRolloverRatioRaw !== null && overallRolloverRatioRaw >= 0.15) ||
     maxTransitionRolloverRatio >= 0.3;
 
+  const imputedRecoveryMs = imputeRecoveryMs(
+    globalRecoverySumMs,
+    globalRecoveryN,
+    median(entries.map(([, t]) => t.sumIkiMs / t.n)) ?? 0,
+  );
+  // Recovered errors cost their measured recovery; unrecovered ones the imputed prior.
+  const errorCostPerRepMs = (
+    errRecoveryMs: number,
+    unrecoveredErrs: number | undefined,
+    n: number,
+  ): number => (errRecoveryMs + (unrecoveredErrs ?? 0) * imputedRecoveryMs) / n;
+
   const prepared: PreparedTransition[] = [];
   for (const [transition, t] of entries) {
     const meanIkiMs = t.sumIkiMs / t.n;
@@ -430,7 +503,8 @@ export function attribute(
     const errorRate = Math.min(1, Math.max(0, t.errs / t.n));
     const meanRecoveryMs =
       t.errRecoveryN > 0 ? t.errRecoveryMs / t.errRecoveryN : 0;
-    const effectiveCostMs = meanIkiMs + errorRate * meanRecoveryMs;
+    const effectiveCostMs =
+      meanIkiMs + errorCostPerRepMs(t.errRecoveryMs, t.unrecoveredErrs, t.n);
     const rolloverRatio =
       t.rolloverN > 0 ? t.rolloverCount / t.rolloverN : null;
     const meanFlightMs = t.flightN > 0 ? t.sumFlightMs / t.flightN : null;
@@ -635,7 +709,106 @@ export function attribute(
       wpmGainLow: round2(wpmGainLow),
       wpmGainHigh: round2(wpmGainHigh),
       confidence: sampleConfidence(item.stats.rawN),
+      featureKind: item.stats.isWordBoundary ? "boundary" : "bigram",
+      primaryCause: primaryCauseFor(item.stats, item.bioClass),
+      unrecoveredErrs: round2(item.stats.unrecoveredErrs ?? 0),
     });
+  }
+
+  // 3-char chunks: rank only the super-additive time (beyond their two bigrams),
+  // so chunk errors already priced on the bigram rows are never double-counted.
+  const meanIkiByTransition = new Map(
+    prepared.map((p) => [p.transition, p.meanIkiMs]),
+  );
+  const externalChunkFreqs =
+    options?.wordlistFrequencies !== undefined
+      ? normalizeFrequencies(options.wordlistFrequencies)
+      : options?.wordlist !== undefined
+        ? countWordlistFeatures(options.wordlist).chunks
+        : null;
+  for (const [chunkKey, c] of Object.entries(collapsed.chunks)) {
+    const item = buildChunkItem(chunkKey, c);
+    if (item !== null) items.push(item);
+  }
+
+  function buildChunkItem(
+    chunkKey: string,
+    c: CollapsedChunkStats,
+  ): BottleneckItem | null {
+    if (c.cleanN <= 0 || c.n <= 0 || c.rawCleanN < MIN_CHUNK_CLEAN_N) {
+      return null;
+    }
+    const chars = Array.from(chunkKey);
+    const [a, b, cc] = chars;
+    if (
+      chars.length !== 3 ||
+      a === undefined ||
+      b === undefined ||
+      cc === undefined
+    ) {
+      return null;
+    }
+    const ab = meanIkiByTransition.get(a + b);
+    const bc = meanIkiByTransition.get(b + cc);
+    if (ab === undefined || bc === undefined) return null;
+    const meanDurationMs = c.sumDurationMs / c.cleanN;
+    const superAdditiveMs = meanDurationMs - (ab + bc);
+    if (superAdditiveMs <= 0) return null;
+
+    const freqShare =
+      externalChunkFreqs !== null
+        ? (externalChunkFreqs[chunkKey] ?? 0)
+        : totalWeightedN > 0
+          ? c.n / totalWeightedN
+          : 0;
+    const savedMsPerChar = freqShare * superAdditiveMs;
+    const seMs = (meanDurationMs * 0.35) / Math.sqrt(Math.max(1, c.rawCleanN));
+    const isBoundary = chunkKey.includes(SPACE_TOKEN);
+    const errorRate = Math.min(1, Math.max(0, c.errs / c.n));
+    return {
+      transition: chunkKey,
+      isWordBoundary: isBoundary,
+      biomechanicalClass: isBoundary ? "word-boundary" : "other",
+      classificationSource: "fallback",
+      rawN: c.rawN,
+      weightedN: round2(c.n),
+      meanIkiMs: round2(meanDurationMs),
+      geometricMeanIkiMs: null,
+      errorRate: Math.round(errorRate * 10_000) / 10_000,
+      meanRecoveryMs: round2(
+        c.errRecoveryN > 0 ? c.errRecoveryMs / c.errRecoveryN : 0,
+      ),
+      effectiveCostMs: round2(
+        meanDurationMs +
+          errorCostPerRepMs(c.errRecoveryMs, c.unrecoveredErrs, c.n),
+      ),
+      ceilingMs: round2(ab + bc),
+      slackMs: round2(superAdditiveMs),
+      frequencyShare: Math.round(freqShare * 100_000) / 100_000,
+      rolloverRatio: null,
+      meanFlightMs: null,
+      msPerWordSaved: round2(savedMsPerChar * 5),
+      estimatedWpmGain: round2(
+        wpmGainFromSaving(avgEffectiveMsPerChar, savedMsPerChar),
+      ),
+      wpmGainLow: round2(
+        wpmGainFromSaving(
+          avgEffectiveMsPerChar,
+          freqShare * Math.max(0, superAdditiveMs - Z_90 * seMs),
+        ),
+      ),
+      wpmGainHigh: round2(
+        wpmGainFromSaving(
+          avgEffectiveMsPerChar,
+          freqShare * (superAdditiveMs + Z_90 * seMs),
+        ),
+      ),
+      confidence: sampleConfidence(c.rawCleanN),
+      featureKind: "chunk",
+      primaryCause: "hesitation",
+      superAdditiveMs: round2(superAdditiveMs),
+      unrecoveredErrs: round2(c.unrecoveredErrs),
+    };
   }
 
   items.sort((a, b) => {

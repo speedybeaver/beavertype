@@ -300,7 +300,7 @@ describe("adaptive session state machine", () => {
     }
   });
 
-  it("stays locked across arbitrary aborts and unlocks on completion", () => {
+  it("stays locked across arbitrary aborts (kind never flips) and unlocks on completion", () => {
     const rng = seeded(42);
     let now = 1_000;
     let r = resolveSession(INITIAL_ADAPTIVE_SESSION, { ...base, now, rng });
@@ -309,7 +309,9 @@ describe("adaptive session state machine", () => {
       now += 20_000;
       const state = onTestAborted(r.state, now);
       r = resolveSession(state, { ...base, now: now + 10, rng });
-      expect(r.lock).toBe(first);
+      // d2.0: adaptive locks re-roll targets every 10 aborts but stay adaptive
+      if (first.kind === "probe") expect(r.lock).toBe(first);
+      else expect(r.lock.kind).toBe("adaptive");
     }
     // completion → next start re-rolls; over many completions both kinds appear
     const kinds = new Set<string>();
@@ -359,14 +361,14 @@ describe("adaptive session state machine", () => {
       expect(JSON.parse(JSON.stringify(r.state))).toEqual(r.state);
       if (r.lock.kind === "adaptive") {
         adaptiveSeen = true;
-        expect(r.lock.p).toBe(0.4);
+        expect(r.lock.p).toBe(0.35);
         expect(r.lock.targets.length).toBeGreaterThanOrEqual(2);
         expect(r.lock.targets.length).toBeLessThanOrEqual(4);
         const meta = toAdaptiveTestMeta(r.lock);
         expect(meta).toMatchObject({
           kind: "adaptive",
-          policyVersion: "d1.0",
-          p: 0.4,
+          policyVersion: "d2.0",
+          p: 0.35,
         });
         expect(meta.targets?.length).toBe(r.lock.targets.length);
       }
