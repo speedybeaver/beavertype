@@ -9,6 +9,11 @@ import {
   type AdaptiveRunSample,
 } from "../../../../src/ts/analysis/adaptive";
 import {
+  INSIGHT_GATE_STORAGE_KEY,
+  isInsightPauseEnabled,
+  resetInsightStateForTesting,
+} from "../../../../src/ts/analysis/insight";
+import {
   AdaptiveXRayPanel,
   computeProbeAdaptiveTrend,
 } from "../../../../src/ts/components/pages/analysis/AdaptiveXRayPanel";
@@ -33,10 +38,12 @@ function run(
 describe("AdaptiveXRayPanel", () => {
   beforeEach(() => {
     adaptiveEngine.resetForTesting();
+    resetInsightStateForTesting();
     vi.spyOn(adaptiveEngine, "focusGoalForContext").mockResolvedValue();
   });
   afterEach(() => {
     adaptiveEngine.resetForTesting();
+    resetInsightStateForTesting();
     vi.restoreAllMocks();
   });
 
@@ -127,5 +134,25 @@ describe("AdaptiveXRayPanel", () => {
     expect(
       window.localStorage.getItem(REVEAL_TARGET_ON_RESULT_STORAGE_KEY),
     ).toBe("true");
+  });
+
+  it("toggles 3s insight pause (default ON) and persists OFF cleanly", () => {
+    renderPanel();
+    expect(
+      screen.getByText("Pause Tab for 3s on rare high-signal motor insights"),
+    ).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: "3s insight pause" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(isInsightPauseEnabled()).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(isInsightPauseEnabled()).toBe(false);
+
+    const stored = JSON.parse(
+      window.localStorage.getItem(INSIGHT_GATE_STORAGE_KEY) ?? "{}",
+    ) as { pauseEnabled?: boolean };
+    expect(stored.pauseEnabled).toBe(false);
   });
 });
