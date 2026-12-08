@@ -13,6 +13,7 @@ import {
   onTestCompleted,
   resolveSession,
   toAdaptiveTestMeta,
+  updateTargetEfficacy,
   type AdaptiveKind,
   type AdaptiveLock,
   type AdaptivePolicyConfig,
@@ -29,6 +30,7 @@ import {
   type OverallDiagnostics,
   type RawLogV1_1,
   type Rng,
+  type TargetEfficacyState,
   type WordlistIndex,
   type WordPicker,
 } from "@monkeytype/analysis";
@@ -47,6 +49,27 @@ export const MILESTONE_BASELINES_STORAGE_KEY =
 export const ADAPTIVE_XRAY_OPEN_STORAGE_KEY = "beavertype:adaptiveXRayOpen";
 export const REVEAL_TARGET_ON_RESULT_STORAGE_KEY =
   "beavertype:revealTargetOnResult";
+/** Suffixed with the goalKey. */
+export const TARGET_EFFICACY_STORAGE_PREFIX = "beavertype:targetEfficacy:";
+export const SPEED_BANKED_STORAGE_PREFIX = "beavertype:speedBanked:";
+// ponytail: newest-first cap so the JSON stays tiny; totalWpmBanked keeps the full sum.
+const MAX_SPEED_BANKED_HISTORY = 100;
+
+export type SpeedBankedEntry = {
+  id: string;
+  transition: string;
+  previousCostMs: number;
+  currentCostMs: number;
+  previousErrorRate?: number;
+  currentErrorRate?: number;
+  wpmGain: number;
+  celebratedAt: number;
+};
+
+export type SpeedBankedHistory = {
+  totalWpmBanked: number;
+  history: SpeedBankedEntry[];
+};
 
 /** Recent runs kept per goal: Goldilocks window (15) x 2 kinds, plus trend headroom. */
 const MAX_RECENT_RUNS_PER_GOAL = 60;
@@ -158,7 +181,8 @@ type ActiveAdaptiveRun = {
   startedAt: number;
 };
 
-type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> &
+  Partial<Pick<Storage, "key" | "length">>;
 
 export type AdaptiveControllerOptions = {
   storage?: AnalysisStorage;
@@ -195,6 +219,9 @@ export type AdaptiveController = {
   getActiveMilestone: () => ResultMilestoneBanner | null;
   clearActiveMilestone: () => void;
   getShownMilestonesThisSession: () => number;
+  /** Reactive. null = summed across every goal with banked speed. */
+  getSpeedBankedHistory: (goalKey: string | null) => SpeedBankedHistory;
+  getTargetEfficacy: (goalKey: string) => TargetEfficacyState;
   getCachedWordlistIndex: (
     language: string,
     wordCount: number,
@@ -488,6 +515,75 @@ function loadAllMilestoneBaselines(
   }
 }
 
+function prefixedKeys(store: KeyValueStorage | null, prefix: string): string[] {
+  const out: string[] = [];
+  if (store?.key === undefined || store.length === undefined) return out;
+  for (let i = 0; i < store.length; i += 1) {
+    const k = store.key(i);
+    if (k?.startsWith(prefix) === true) out.push(k);
+  }
+  return out;
+}
+
+function parseJsonRecord(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadTargetEfficacy(
+  store: KeyValueStorage | null,
+  goalKey: string,
+): TargetEfficacyState {
+  const parsed = parseJsonRecord(
+    safeGetItem(store, TARGET_EFFICACY_STORAGE_PREFIX + goalKey),
+  );
+  const out: TargetEfficacyState = {};
+  for (const [feature, e] of Object.entries(parsed ?? {})) {
+    if (
+      isRecord(e) &&
+      isFiniteNumber(e["targetedRuns"]) &&
+      isFiniteNumber(e["baselineCostMs"]) &&
+      isFiniteNumber(e["latestCostMs"]) &&
+      (e["status"] === "active" || e["status"] === "cooling_down") &&
+      (e["cooldownUntilMs"] === null || isFiniteNumber(e["cooldownUntilMs"]))
+    ) {
+      out[feature] = e as TargetEfficacyState[string];
+    }
+  }
+  return out;
+}
+
+function isSpeedBankedEntry(v: unknown): v is SpeedBankedEntry {
+  return (
+    isRecord(v) &&
+    typeof v["id"] === "string" &&
+    typeof v["transition"] === "string" &&
+    isFiniteNumber(v["previousCostMs"]) &&
+    isFiniteNumber(v["currentCostMs"]) &&
+    isFiniteNumber(v["wpmGain"]) &&
+    isFiniteNumber(v["celebratedAt"])
+  );
+}
+
+function loadSpeedBanked(
+  store: KeyValueStorage | null,
+  storageKey: string,
+): SpeedBankedHistory {
+  const parsed = parseJsonRecord(safeGetItem(store, storageKey));
+  if (parsed === null || !isFiniteNumber(parsed["totalWpmBanked"])) {
+    return { totalWpmBanked: 0, history: [] };
+  }
+  const history = Array.isArray(parsed["history"])
+    ? parsed["history"].filter(isSpeedBankedEntry)
+    : [];
+  return { totalWpmBanked: parsed["totalWpmBanked"], history };
+}
+
 function snapshotTargetDiagnostics(
   lock: AdaptiveLock,
   diagnostics: OverallDiagnostics,
@@ -514,7 +610,7 @@ function snapshotTargetDiagnostics(
   return out;
 }
 
-function goalKeyOf(goal: GoalSpec): string {
+export function goalKeyOf(goal: GoalSpec): string {
   return makeGoalKey({
     goalId: goal.id,
     mode: goal.mode,
@@ -620,6 +716,75 @@ export function createAdaptiveController(
     setRunsVersion((v) => v + 1);
   };
   const [cnsDismissed, setCnsDismissed] = createSignal(false);
+  const [speedBankedVersion, setSpeedBankedVersion] = createSignal(0);
+  /** Parsed once per goal; localStorage is the source of truth across reloads. */
+  const efficacyByGoal = new Map<string, TargetEfficacyState>();
+
+  function getTargetEfficacy(goalKey: string): TargetEfficacyState {
+    let state = efficacyByGoal.get(goalKey);
+    if (state === undefined) {
+      state = loadTargetEfficacy(localStore, goalKey);
+      efficacyByGoal.set(goalKey, state);
+    }
+    return state;
+  }
+
+  function persistTargetEfficacy(
+    goalKey: string,
+    next: TargetEfficacyState,
+  ): void {
+    efficacyByGoal.set(goalKey, next);
+    safeSetItem(
+      localStore,
+      TARGET_EFFICACY_STORAGE_PREFIX + goalKey,
+      JSON.stringify(next),
+    );
+  }
+
+  function getSpeedBankedHistory(goalKey: string | null): SpeedBankedHistory {
+    speedBankedVersion();
+    if (goalKey !== null) {
+      return loadSpeedBanked(localStore, SPEED_BANKED_STORAGE_PREFIX + goalKey);
+    }
+    const merged: SpeedBankedHistory = { totalWpmBanked: 0, history: [] };
+    for (const k of prefixedKeys(localStore, SPEED_BANKED_STORAGE_PREFIX)) {
+      const h = loadSpeedBanked(localStore, k);
+      merged.totalWpmBanked += h.totalWpmBanked;
+      merged.history.push(...h.history);
+    }
+    merged.history.sort((a, b) => b.celebratedAt - a.celebratedAt);
+    return merged;
+  }
+
+  function bankMilestone(
+    goalKey: string,
+    milestone: Milestone,
+    logId: string,
+    now: number,
+  ): void {
+    const key = SPEED_BANKED_STORAGE_PREFIX + goalKey;
+    const prev = loadSpeedBanked(localStore, key);
+    const entry: SpeedBankedEntry = {
+      id: `${logId}:${milestone.transition}`,
+      transition: milestone.transition,
+      previousCostMs: milestone.previousCostMs,
+      currentCostMs: milestone.currentCostMs,
+      ...(milestone.previousErrorRate !== undefined
+        ? { previousErrorRate: milestone.previousErrorRate }
+        : {}),
+      ...(milestone.currentErrorRate !== undefined
+        ? { currentErrorRate: milestone.currentErrorRate }
+        : {}),
+      wpmGain: milestone.wpmGain,
+      celebratedAt: now,
+    };
+    const next: SpeedBankedHistory = {
+      totalWpmBanked: prev.totalWpmBanked + milestone.wpmGain,
+      history: [entry, ...prev.history].slice(0, MAX_SPEED_BANKED_HISTORY),
+    };
+    safeSetItem(localStore, key, JSON.stringify(next));
+    setSpeedBankedVersion((v) => v + 1);
+  }
 
   const runsByGoal = new Map<string, AdaptiveRunSample[]>();
   let sessionRuns: AdaptiveRunSample[] = [];
@@ -946,6 +1111,7 @@ export function createAdaptiveController(
       rng,
       recentRuns: engineRuns(runsByGoal.get(goalKey) ?? []),
       sessionRuns: engineRuns(currentSessionRuns()),
+      targetEfficacy: getTargetEfficacy(goalKey),
     });
     persistSession(state);
     setFocusedGoalKey(goalKey);
@@ -1049,11 +1215,27 @@ export function createAdaptiveController(
     const goalKey = goalKeyOf(log.goal);
     appendRun(goalKey, toRunSample(log));
     const diag = await refreshDiagnosticsForGoal(log.goal);
+    const now = nowFn();
+
+    // Completed or aborted: score this run's targets against fresh diagnostics.
+    const targets = log.adaptive?.targets ?? [];
+    if (log.adaptive?.kind === "adaptive" && targets.length > 0) {
+      persistTargetEfficacy(
+        goalKey,
+        updateTargetEfficacy(
+          getTargetEfficacy(goalKey),
+          targets,
+          diag,
+          now,
+          policy,
+        ),
+      );
+    }
+
     if (log.aborted) {
       return null;
     }
 
-    const now = nowFn();
     const allBaselines = loadAllMilestoneBaselines(localStore);
     const currentBaseline = allBaselines[goalKey] ?? {};
 
@@ -1074,6 +1256,7 @@ export function createAdaptiveController(
 
     if (milestone !== null) {
       shownMilestonesThisSession += 1;
+      bankMilestone(goalKey, milestone, log.logId, now);
       setActiveMilestoneSignal({
         milestone,
         goalKey,
@@ -1090,6 +1273,7 @@ export function createAdaptiveController(
     wordlistIndexCache.clear();
     latestWordsByLanguage.clear();
     diagnosticsCache.clear();
+    efficacyByGoal.clear();
     inflightRefreshes.clear();
     runsByGoal.clear();
     sessionRuns = [];
@@ -1103,6 +1287,13 @@ export function createAdaptiveController(
     safeRemoveItem(localStore, REVEAL_TARGET_ON_RESULT_STORAGE_KEY);
     safeRemoveItem(localStore, MILESTONE_BASELINES_STORAGE_KEY);
     safeRemoveItem(localStore, ADAPTIVE_XRAY_OPEN_STORAGE_KEY);
+    for (const k of [
+      ...prefixedKeys(localStore, TARGET_EFFICACY_STORAGE_PREFIX),
+      ...prefixedKeys(localStore, SPEED_BANKED_STORAGE_PREFIX),
+    ]) {
+      safeRemoveItem(localStore, k);
+    }
+    setSpeedBankedVersion((v) => v + 1);
     safeRemoveItem(sessionStore, ADAPTIVE_SESSION_STORAGE_KEY);
     safeRemoveItem(sessionStore, ADAPTIVE_LAST_RUN_STORAGE_KEY);
     setEnabledSignal(true);
@@ -1137,6 +1328,8 @@ export function createAdaptiveController(
     getActiveMilestone: activeMilestoneSignal,
     clearActiveMilestone,
     getShownMilestonesThisSession: () => shownMilestonesThisSession,
+    getSpeedBankedHistory,
+    getTargetEfficacy,
     getCachedWordlistIndex,
     getOrBuildWordlistIndex,
     getCachedDiagnostics,
@@ -1154,6 +1347,11 @@ export function createAdaptiveController(
 }
 
 export const adaptiveEngine: AdaptiveController = createAdaptiveController();
+
+/** A milestone celebration is waiting; it outranks the motor-insight popup. */
+export function hasPendingMilestone(): boolean {
+  return adaptiveEngine.getActiveMilestone() !== null;
+}
 
 let adaptiveInitialized = false;
 

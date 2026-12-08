@@ -1,22 +1,6 @@
-import type { JSXElement } from "solid-js";
-
+import { makeGoalKey, type RawLogV1_1 } from "@monkeytype/analysis";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@tanstack/solid-router", () => ({
-  Link: (props: {
-    to: string;
-    tabIndex?: number;
-    class?: string;
-    children?: JSXElement;
-  }) => (
-    <a href={props.to} tabIndex={props.tabIndex} class={props.class}>
-      {props.children}
-    </a>
-  ),
-}));
-
-import { makeGoalKey, type RawLogV1_1 } from "@monkeytype/analysis";
 
 import {
   adaptiveEngine,
@@ -52,7 +36,7 @@ describe("ResultMilestoneCallout", () => {
     vi.restoreAllMocks();
   });
 
-  it("stays silent by default and renders a dismissible pill when a milestone fires", async () => {
+  it("stays silent when a milestone fires (the celebration modal owns it)", async () => {
     const { container } = render(() => <ResultMilestoneCallout />);
     expect(
       container.querySelector('[data-ui-element="resultMilestoneCallout"]'),
@@ -131,24 +115,10 @@ describe("ResultMilestoneCallout", () => {
 
     const milestone = await adaptiveEngine.handleLogSaved(fastLog);
     expect(milestone).not.toBeNull();
+    expect(adaptiveEngine.getActiveMilestone()).not.toBeNull();
 
-    const banner = container.querySelector(
-      '[data-ui-element="resultMilestoneCallout"]',
-    );
-    expect(banner).not.toBeNull();
-    expect(screen.getByText("Milestone")).toBeInTheDocument();
-    expect(screen.getByText("th")).toBeInTheDocument();
-
-    // Non-intrusive: link & dismiss button stay out of Tab order.
-    expect(screen.getByText("Analysis").getAttribute("tabindex")).toBe("-1");
-    const dismissBtn = screen.getByLabelText("Dismiss milestone");
-    expect(dismissBtn.getAttribute("tabindex")).toBe("-1");
-
-    // Dismissing clears the pill.
-    fireEvent.click(dismissBtn);
-    expect(
-      container.querySelector('[data-ui-element="resultMilestoneCallout"]'),
-    ).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.innerHTML).toBe("");
   });
 
   it("shows a non-blocking high-confidence collision callout once per session and triggers lazy replay", async () => {
