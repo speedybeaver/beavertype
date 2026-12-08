@@ -367,7 +367,7 @@ describe("adaptive session state machine", () => {
         const meta = toAdaptiveTestMeta(r.lock);
         expect(meta).toMatchObject({
           kind: "adaptive",
-          policyVersion: "d2.0",
+          policyVersion: "d3.0",
           p: 0.35,
         });
         expect(meta.targets?.length).toBe(r.lock.targets.length);
@@ -402,23 +402,34 @@ describe("evaluateMilestones", () => {
   });
 
   it("fires once per session and advances the celebrated baseline", () => {
-    const d = diagnostics([
-      bottleneck("th", { effectiveCostMs: 120, estimatedWpmGain: 2 }),
-      bottleneck("he", { effectiveCostMs: 90, estimatedWpmGain: 1 }),
-    ]);
+    const d = {
+      ...diagnostics([
+        bottleneck("th", {
+          effectiveCostMs: 120,
+          estimatedWpmGain: 2,
+          frequencyShare: 0.05,
+        }),
+        bottleneck("he", { effectiveCostMs: 90, estimatedWpmGain: 1 }),
+      ]),
+      trimmedWpm: 100,
+    };
     const r = evaluateMilestones(d, baseline, 7 * H, 0);
     expect(r.milestone).toMatchObject({
       transition: "th",
       previousCostMs: 150,
       currentCostMs: 120,
-      wpmGain: 1,
+      currentErrorRate: 0,
     });
+    // realized: 0.05 * 30ms = 1.5ms/char saved at 120ms/char (100 WPM)
+    expect(r.milestone?.wpmGain).toBeCloseTo(12_000 / 118.5 - 100);
     expect(r.milestone?.costDropRatio).toBeCloseTo(0.2);
     expect(r.nextBaseline["th"]).toEqual({
       effectiveCostMs: 120,
       estimatedWpmGain: 2,
       rawN: 200,
       capturedAt: 7 * H,
+      errorRate: 0,
+      freqShare: 0.05,
     });
     // unseen transition initialized
     expect(r.nextBaseline["he"]?.capturedAt).toBe(7 * H);

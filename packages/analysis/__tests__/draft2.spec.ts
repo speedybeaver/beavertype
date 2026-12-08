@@ -9,7 +9,6 @@ import {
   collapseWindowedStats,
   createWordPicker,
   DEFAULT_ADAPTIVE_POLICY,
-  evaluateCnsFatigue,
   evaluateGoldilocks,
   extractCutsceneClip,
   extractWordCutsceneClip,
@@ -734,44 +733,7 @@ describe("evaluateGoldilocks", () => {
   });
 });
 
-describe("evaluateCnsFatigue", () => {
-  const steady = (n: number): AdaptiveRunRecord[] =>
-    repeat(n, () => run("adaptive", false, 0.97));
-
-  it("never fires on IKI slowdown alone", () => {
-    const runs = [
-      ...steady(15),
-      ...repeat(15, () => run("adaptive", false, 0.97, 140)),
-    ];
-    expect(evaluateCnsFatigue(runs)).toEqual({ fatigued: false, reason: null });
-  });
-
-  it("fires on slowdown paired with a +2pp charErr rise", () => {
-    const runs = [
-      ...steady(15),
-      ...repeat(15, () => run("adaptive", false, 0.945, 120)),
-    ];
-    expect(evaluateCnsFatigue(runs).reason).toBe("slowdown_with_errors");
-  });
-
-  it("fires on a +3pp charErr jump, but not before 20 session runs", () => {
-    const late = repeat(15, () => run("adaptive", false, 0.93));
-    expect(evaluateCnsFatigue([...steady(4), ...late]).fatigued).toBe(false);
-    expect(evaluateCnsFatigue([...steady(15), ...late]).reason).toBe(
-      "error_spike",
-    );
-  });
-
-  it("fires on a worsening abort rate or a 12-run abort streak", () => {
-    const worse = [
-      ...steady(15),
-      ...repeat(15, (i) => run("adaptive", i % 4 === 0)),
-    ];
-    expect(evaluateCnsFatigue(worse).reason).toBe("abort_rate");
-    const streak = [...steady(15), ...repeat(12, () => run("adaptive", true))];
-    expect(evaluateCnsFatigue(streak).fatigued).toBe(true);
-  });
-});
+// evaluateCnsFatigue: Draft 3 session-relative semantics live in draft3.spec.ts
 
 describe("session: maxAbortStreak re-roll", () => {
   const pool = ["ee", "et", "te", "ea", "ta", "at", "ti", "it", "ie"].filter(
@@ -816,9 +778,10 @@ describe("session: maxAbortStreak re-roll", () => {
   });
 
   it("applies Goldilocks / CNS fatigue backoff to fresh adaptive locks", () => {
+    // d3.0: +9pp errors (>= 10%) with a 1.3x slowdown vs the session's first 10 runs
     const fatigued = [
-      ...repeat(15, () => run("adaptive", false, 0.97)),
-      ...repeat(15, () => run("adaptive", false, 0.9)),
+      ...repeat(10, () => run("adaptive", false, 0.97)),
+      ...repeat(15, () => run("adaptive", false, 0.88, 130)),
     ];
     for (let s = 0; s < 30; s += 1) {
       const { lock } = resolveSession(INITIAL_ADAPTIVE_SESSION, {

@@ -105,6 +105,8 @@ const DEFAULT_MIN_SAMPLES_FOR_CEILING = 3;
 const DEFAULT_MIN_CLASS_TRANSITIONS = 5;
 export const DEFAULT_MIN_EMPIRICAL_SAMPLES = 10;
 const DEFAULT_BOTTLENECK_LIMIT = 50;
+/** Share of `limit` reserved for 3-char chunks so bigrams can never crowd them out (15 of 50). */
+const CHUNK_SLOT_SHARE = 0.3;
 const MS_PER_CHAR_TO_WPM = 12_000; // 60_000 ms/min / 5 chars/word
 const Z_90 = 1.645;
 /** Pseudo-count of the recovery-time prior in empirical-Bayes imputation. */
@@ -715,11 +717,20 @@ export function attribute(
     });
   }
 
-  // 3-char chunks: rank only the super-additive time (beyond their two bigrams),
-  // so chunk errors already priced on the bigram rows are never double-counted.
-  const meanIkiByTransition = new Map(
-    prepared.map((p) => [p.transition, p.meanIkiMs]),
-  );
+  // 3-char chunks: rank only what their two bigrams don't already explain —
+  // super-additive time plus excess errors over P(ab or bc errs) — so chunk
+  // costs already priced on the bigram rows are never double-counted.
+  const preparedByTransition = new Map(prepared.map((p) => [p.transition, p]));
+  let errSum = 0;
+  let errN = 0;
+  for (const p of prepared) {
+    errSum += p.stats.errs;
+    errN += p.stats.n;
+  }
+  const globalErrRate = errN > 0 ? Math.min(1, errSum / errN) : 0;
+  // sparse constituent bigrams fall back to the user's overall error rate
+  const bigramErrRate = (p: PreparedTransition): number =>
+    p.stats.rawN >= MIN_CHUNK_CLEAN_N ? p.errorRate : globalErrRate;
   const externalChunkFreqs =
     options?.wordlistFrequencies !== undefined
       ? normalizeFrequencies(options.wordlistFrequencies)
@@ -748,12 +759,20 @@ export function attribute(
     ) {
       return null;
     }
-    const ab = meanIkiByTransition.get(a + b);
-    const bc = meanIkiByTransition.get(b + cc);
-    if (ab === undefined || bc === undefined) return null;
+    const pab = preparedByTransition.get(a + b);
+    const pbc = preparedByTransition.get(b + cc);
+    if (pab === undefined || pbc === undefined) return null;
+    const ab = pab.meanIkiMs;
+    const bc = pbc.meanIkiMs;
     const meanDurationMs = c.sumDurationMs / c.cleanN;
     const superAdditiveMs = meanDurationMs - (ab + bc);
-    if (superAdditiveMs <= 0) return null;
+    const errorRate = Math.min(1, Math.max(0, c.errs / c.n));
+    const expectedErrRate =
+      1 - (1 - bigramErrRate(pab)) * (1 - bigramErrRate(pbc));
+    const excessErrorRate = Math.max(0, errorRate - expectedErrRate);
+    const slackMs =
+      Math.max(0, superAdditiveMs) + excessErrorRate * imputedRecoveryMs;
+    if (slackMs <= 0) return null;
 
     const freqShare =
       externalChunkFreqs !== null
@@ -761,10 +780,13 @@ export function attribute(
         : totalWeightedN > 0
           ? c.n / totalWeightedN
           : 0;
-    const savedMsPerChar = freqShare * superAdditiveMs;
-    const seMs = (meanDurationMs * 0.35) / Math.sqrt(Math.max(1, c.rawCleanN));
+    const savedMsPerChar = freqShare * slackMs;
+    const seMs = Math.hypot(
+      (meanDurationMs * 0.35) / Math.sqrt(Math.max(1, c.rawCleanN)),
+      Math.sqrt((errorRate * (1 - errorRate)) / Math.max(1, c.rawN)) *
+        imputedRecoveryMs,
+    );
     const isBoundary = chunkKey.includes(SPACE_TOKEN);
-    const errorRate = Math.min(1, Math.max(0, c.errs / c.n));
     return {
       transition: chunkKey,
       isWordBoundary: isBoundary,
@@ -783,7 +805,7 @@ export function attribute(
           errorCostPerRepMs(c.errRecoveryMs, c.unrecoveredErrs, c.n),
       ),
       ceilingMs: round2(ab + bc),
-      slackMs: round2(superAdditiveMs),
+      slackMs: round2(slackMs),
       frequencyShare: Math.round(freqShare * 100_000) / 100_000,
       rolloverRatio: null,
       meanFlightMs: null,
@@ -794,24 +816,25 @@ export function attribute(
       wpmGainLow: round2(
         wpmGainFromSaving(
           avgEffectiveMsPerChar,
-          freqShare * Math.max(0, superAdditiveMs - Z_90 * seMs),
+          freqShare * Math.max(0, slackMs - Z_90 * seMs),
         ),
       ),
       wpmGainHigh: round2(
         wpmGainFromSaving(
           avgEffectiveMsPerChar,
-          freqShare * (superAdditiveMs + Z_90 * seMs),
+          freqShare * (slackMs + Z_90 * seMs),
         ),
       ),
       confidence: sampleConfidence(c.rawCleanN),
       featureKind: "chunk",
       primaryCause: "hesitation",
       superAdditiveMs: round2(superAdditiveMs),
+      excessErrorRate: Math.round(excessErrorRate * 10_000) / 10_000,
       unrecoveredErrs: round2(c.unrecoveredErrs),
     };
   }
 
-  items.sort((a, b) => {
+  const byGain = (a: BottleneckItem, b: BottleneckItem): number => {
     if (b.estimatedWpmGain !== a.estimatedWpmGain) {
       return b.estimatedWpmGain - a.estimatedWpmGain;
     }
@@ -819,7 +842,24 @@ export function attribute(
       return b.slackMs - a.slackMs;
     }
     return a.transition.localeCompare(b.transition);
-  });
+  };
+  items.sort(byGain);
+  // Reserve chunk slots: bigrams/boundaries can never crowd chunks out of `limit`.
+  const maxItems = Math.max(0, limit);
+  const chunkItems = items.filter((i) => i.featureKind === "chunk");
+  const otherItems = items.filter((i) => i.featureKind !== "chunk");
+  const chunkTake = Math.min(
+    chunkItems.length,
+    Math.max(
+      Math.round(maxItems * CHUNK_SLOT_SHARE),
+      maxItems - otherItems.length,
+    ),
+    maxItems,
+  );
+  const bottlenecks = [
+    ...chunkItems.slice(0, chunkTake),
+    ...otherItems.slice(0, maxItems - chunkTake),
+  ].sort(byGain);
 
   const wordBoundaryShare =
     totalWeightedSlack > 0
@@ -853,7 +893,7 @@ export function attribute(
     overallCeilingMs:
       overallCeilingMs !== null ? round2(overallCeilingMs) : null,
     classCeilingsMs,
-    bottlenecks: items.slice(0, Math.max(0, limit)),
+    bottlenecks,
     wordEndMedianMs: boundaryMedian((k) => k.endsWith(SPACE_TOKEN)),
     wordStartMedianMs: boundaryMedian((k) => k.startsWith(SPACE_TOKEN)),
   };

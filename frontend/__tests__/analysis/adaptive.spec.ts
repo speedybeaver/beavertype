@@ -223,9 +223,19 @@ function makeKeyEvent(
 function makeRunLog(
   i: number,
   goal: GoalSpec,
-  opts: { aborted: boolean; kind: "adaptive" | "probe"; startedAt: number },
+  opts: {
+    aborted: boolean;
+    kind: "adaptive" | "probe";
+    startedAt: number;
+    /** Two substitutions (2/11 charErr). */
+    typos?: boolean;
+  },
 ): RawLogV1_1 {
-  const keys = opts.aborted ? "the" : "the end now";
+  const keys = opts.aborted
+    ? "the"
+    : opts.typos
+      ? "thx end mow"
+      : "the end now";
   return {
     v: "1.1",
     logId: `01JDM9Z6N3K8Q7M4W2P9V1X${String(i).padStart(3, "0")}`,
@@ -252,7 +262,7 @@ function makeRunLog(
     })),
     adaptive: {
       kind: opts.kind,
-      policyVersion: "d2.0",
+      policyVersion: "d3.0",
       p: opts.kind === "adaptive" ? 0.35 : 0,
       ...(opts.kind === "adaptive" ? { targets: ["th", "he"] } : {}),
     },
@@ -1032,15 +1042,17 @@ describe("analysis/adaptive", () => {
       expect(controller.getSessionState().abortStreak).toBe(0);
     });
 
-    it("flags CNS fatigue on a trailing abort streak and resets after 30 min idle", async () => {
+    it("flags CNS fatigue on errors + a trailing abort streak and resets after 30 min idle", async () => {
       const t0 = 1_796_000_000_000;
       let now = t0;
       const { controller, goal } = setup(() => now);
-      for (let i = 0; i < 20; i += 1) {
+      // d3.0: 10 clean runs, then degraded errors, then a 12-run abort streak
+      for (let i = 0; i < 25; i += 1) {
         const log = makeRunLog(i, goal, {
-          aborted: i >= 8,
+          aborted: i >= 13,
           kind: "probe",
           startedAt: t0 + i * 1000,
+          typos: i >= 10,
         });
         now = log.startedAt + 500;
         await controller.handleLogSaved(log);

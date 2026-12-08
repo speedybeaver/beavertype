@@ -108,6 +108,7 @@ const rawRatio = (p: CodePairBucketStats): number =>
  * hand map links A—B only when a direction collides and neither direction is
  * a proven roll; one-way collisions become directionalCollisions instead
  * (e.g. D->E collides while E->D rolls 60%: alt-fingering, not one finger).
+ * Clusters merge strongest-edge-first and never across a proven-roll pair.
  */
 export function buildEmpiricalFingerGraph(
   codePairs: Readonly<Record<string, CodePairBucketStats>>,
@@ -145,61 +146,72 @@ export function buildEmpiricalFingerGraph(
     );
   };
 
-  // Union-find over undirected same-finger edges.
-  const parent = new Map<string, string>();
-  const find = (x: string): string => {
-    let r = x;
-    while (parent.get(r) !== r) r = parent.get(r) ?? r;
-    parent.set(x, r);
-    return r;
-  };
-  const union = (a: string, b: string): void => {
-    for (const x of [a, b]) if (!parent.has(x)) parent.set(x, x);
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb);
+  // Conflict-constrained clustering: strongest same-finger evidence merges
+  // first, and two clusters never merge across a proven-roll pair (either
+  // direction), so one weak bridge (R->S) can't chain S into [C,D,F,G,R,T].
+  const provenRolls = new Set<string>();
+  for (const [key, e] of edges) if (isProvenRoll(e)) provenRolls.add(key);
+  const rolls = (u: string, v: string): boolean =>
+    provenRolls.has(`${u}->${v}`) || provenRolls.has(`${v}->${u}`);
+
+  const clusterOf = new Map<string, string[]>();
+  const ensure = (x: string): string[] => {
+    let c = clusterOf.get(x);
+    if (c === undefined) {
+      c = [x];
+      clusterOf.set(x, c);
+    }
+    return c;
   };
 
   const collisionEdges: Edge[] = [];
+  const candidates: Edge[] = [];
   const directional: DirectionalCollision[] = [];
-  const linked = new Set<string>();
-  for (const [key, e] of [...edges].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [, e] of [...edges].sort(([a], [b]) => a.localeCompare(b))) {
     if (!isCollision(e)) continue;
     collisionEdges.push(e);
     const reverse = edges.get(`${e.to}->${e.from}`);
     const reverseRolls = reverse !== undefined && isProvenRoll(reverse);
-    if (reverseRolls || isProvenRoll(e)) {
-      if (reverseRolls) {
-        directional.push({
-          fromCode: e.from,
-          toCode: e.to,
-          forwardRolloverRatio: round2(rawRatio(e.pair)),
-          forwardFlightMs: round2(e.meanFlightMs ?? 0),
-          reverseRolloverRatio: round2(rawRatio(reverse.pair)),
-          reverseFlightMs:
-            reverse.meanFlightMs !== null ? round2(reverse.meanFlightMs) : null,
-          confidence: confidenceOf(e),
-          estimatedWpmTax: wpmTax(e),
-        });
-      }
-      continue;
+    if (reverseRolls) {
+      directional.push({
+        fromCode: e.from,
+        toCode: e.to,
+        forwardRolloverRatio: round2(rawRatio(e.pair)),
+        forwardFlightMs: round2(e.meanFlightMs ?? 0),
+        reverseRolloverRatio: round2(rawRatio(reverse.pair)),
+        reverseFlightMs:
+          reverse.meanFlightMs !== null ? round2(reverse.meanFlightMs) : null,
+        confidence: confidenceOf(e),
+        estimatedWpmTax: wpmTax(e),
+      });
     }
-    union(e.from, e.to);
-    linked.add(key);
+    if (!reverseRolls && !isProvenRoll(e)) candidates.push(e);
+  }
+  candidates.sort(
+    (a, b) =>
+      a.pRoll - b.pRoll ||
+      b.pair.rolloverN - a.pair.rolloverN ||
+      (b.meanFlightMs ?? 0) - (a.meanFlightMs ?? 0) ||
+      `${a.from}->${a.to}`.localeCompare(`${b.from}->${b.to}`),
+  );
+  const linked = new Set<string>();
+  for (const e of candidates) {
+    const c1 = ensure(e.from);
+    const c2 = ensure(e.to);
+    if (c1 !== c2) {
+      if (c1.some((u) => c2.some((v) => rolls(u, v)))) continue;
+      c1.push(...c2);
+      for (const x of c2) clusterOf.set(x, c1);
+    }
+    linked.add(`${e.from}->${e.to}`);
   }
 
-  const groups = new Map<string, string[]>();
-  for (const code of parent.keys()) {
-    const root = find(code);
-    const list = groups.get(root);
-    if (list === undefined) groups.set(root, [code]);
-    else list.push(code);
-  }
+  const groups = [...new Set(clusterOf.values())].filter((g) => g.length > 1);
 
   const keyToClique: Record<string, string> = {};
   const cliques: FingerClique[] = [];
-  for (const codes of groups.values()) {
-    codes.sort();
+  for (const group of groups) {
+    const codes = [...group].sort();
     const id = codes.join("+");
     for (const c of codes) keyToClique[c] = id;
     const members = collisionEdges.filter(

@@ -38,6 +38,19 @@ export {
 } from "./goldilocks";
 export {
   evaluateMilestones,
+  MILESTONE_MIN_BASELINE_RAW_N,
   type Milestone,
   type MilestoneBaseline,
 } from "./milestones";
+export {
+  getCoolingDownTargets,
+  updateTargetEfficacy,
+  type TargetEfficacyEntry,
+  type TargetEfficacyState,
+} from "./efficacy";
+export {
+  evaluateInsightTrigger,
+  type InsightGateState,
+  type InsightTriggerInput,
+  type MotorInsightCandidate,
+} from "./insight";
