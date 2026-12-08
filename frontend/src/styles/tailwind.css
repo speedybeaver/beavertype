@@ -43,6 +43,19 @@
     }
   }
 
+  /* particles set --dx/--dy inline: per-dot direction */
+  --animate-milestone-burst: milestone-burst 0.9s ease-out forwards;
+  @keyframes milestone-burst {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(var(--dx), var(--dy), 0) scale(0.4);
+      opacity: 0;
+    }
+  }
+
   @keyframes ring-flash {
     0% {
       box-shadow: 0 0 0 var(--em-spacing) var(--main-color);

@@ -13,8 +13,12 @@ import {
   ADAPTIVE_SESSION_STORAGE_KEY,
   adaptiveEngine,
   createAdaptiveController,
+  goalKeyOf,
   isAdaptiveEligible,
   MILESTONE_BASELINES_STORAGE_KEY,
+  SPEED_BANKED_STORAGE_PREFIX,
+  TARGET_EFFICACY_STORAGE_PREFIX,
+  type SpeedBankedHistory,
 } from "../../src/ts/analysis/adaptive";
 import {
   KeystrokeCaptureController,
@@ -901,6 +905,20 @@ describe("analysis/adaptive", () => {
         await storage.saveLog(fastLog);
       }
 
+      // An earlier banked win (previous session) to accumulate onto.
+      const priorEntry = {
+        id: "old:er",
+        transition: "er",
+        previousCostMs: 110,
+        currentCostMs: 74,
+        wpmGain: 2.85,
+        celebratedAt: now - 1000,
+      };
+      localStore.setItem(
+        SPEED_BANKED_STORAGE_PREFIX + goalKey,
+        JSON.stringify({ totalWpmBanked: 2.85, history: [priorEntry] }),
+      );
+
       const celebrated = await controller.handleLogSaved({
         ...completedLog,
         logId: "01JDM9Z6N3K8Q7M4W2P9V1X099",
@@ -913,6 +931,27 @@ describe("analysis/adaptive", () => {
       expect(controller.getActiveMilestone()?.milestone).toEqual(celebrated);
       expect(controller.getShownMilestonesThisSession()).toBe(1);
 
+      // Banked newest-first, total accumulated, persisted in localStorage.
+      if (celebrated === null) throw new Error("expected milestone");
+      const banked = controller.getSpeedBankedHistory(goalKey);
+      expect(banked.totalWpmBanked).toBeCloseTo(2.85 + celebrated.wpmGain);
+      expect(banked.history).toHaveLength(2);
+      expect(banked.history[0]).toMatchObject({
+        id: `01JDM9Z6N3K8Q7M4W2P9V1X099:${celebrated.transition}`,
+        transition: celebrated.transition,
+        previousCostMs: celebrated.previousCostMs,
+        currentCostMs: celebrated.currentCostMs,
+        wpmGain: celebrated.wpmGain,
+        celebratedAt: now,
+      });
+      expect(banked.history[1]).toEqual(priorEntry);
+      const persisted = JSON.parse(
+        localStore.getItem(SPEED_BANKED_STORAGE_PREFIX + goalKey) ?? "null",
+      ) as SpeedBankedHistory;
+      expect(persisted).toEqual(banked);
+      // null = all goals
+      expect(controller.getSpeedBankedHistory(null)).toEqual(banked);
+
       // Session cap (max 1/session): a second cross-session check in the same session stays silent.
       now += 7 * 60 * 60 * 1000;
       const second = await controller.handleLogSaved({
@@ -922,6 +961,96 @@ describe("analysis/adaptive", () => {
       });
       expect(second).toBeNull();
       expect(controller.getShownMilestonesThisSession()).toBe(1);
+    });
+  });
+
+  describe("d3.0 target efficacy persistence", () => {
+    const ctx = {
+      mode: "words",
+      mode2: 10,
+      language: "english",
+      punctuation: false,
+      numbers: false,
+      layout: "qwerty",
+    };
+
+    it("updates and persists efficacy per goal on completed and aborted adaptive runs", async () => {
+      const localStore = createMemoryKvStore();
+      const now = 1_796_000_000_000;
+      const make = (): ReturnType<typeof createAdaptiveController> =>
+        createAdaptiveController({
+          storage: createAnalysisStorage(new MemoryAnalysisDriver()),
+          localStorage: localStore,
+          sessionStorage: createMemoryKvStore(),
+          now: () => now,
+          loadLanguageWords: async () => SAMPLE_WORDS,
+        });
+      const controller = make();
+      const goal = resolveGoalForCapture(ctx);
+      const goalKey = goalKeyOf(goal);
+
+      const run = { kind: "adaptive" as const, startedAt: now };
+      await controller.handleLogSaved(
+        makeRunLog(1, goal, { ...run, aborted: false }),
+      );
+      await controller.handleLogSaved(
+        makeRunLog(2, goal, { ...run, aborted: true }),
+      );
+      // probe runs target nothing
+      await controller.handleLogSaved(
+        makeRunLog(3, goal, { kind: "probe", startedAt: now, aborted: false }),
+      );
+
+      const stored = JSON.parse(
+        localStore.getItem(TARGET_EFFICACY_STORAGE_PREFIX + goalKey) ?? "{}",
+      ) as Record<string, { targetedRuns: number; status: string }>;
+      expect(stored["th"]?.targetedRuns).toBe(2);
+      expect(stored["he"]?.targetedRuns).toBe(2);
+      expect(stored["th"]?.status).toBe("active");
+
+      // Loaded synchronously by a fresh controller (page reload).
+      expect(make().getTargetEfficacy(goalKey)).toEqual(stored);
+    });
+
+    it("passes cooling-down targets to resolveSession so they are not locked", () => {
+      const now = 1_796_000_000_000;
+      const goalKey = goalKeyOf(resolveGoalForCapture(ctx));
+      const lockTargets = (localStore: Storage): string[] => {
+        const controller = createAdaptiveController({
+          storage: createAnalysisStorage(new MemoryAnalysisDriver()),
+          localStorage: localStore,
+          sessionStorage: createMemoryKvStore(),
+          now: () => now,
+          rng: createDeterministicRng(3),
+          policy: { ...DEFAULT_ADAPTIVE_POLICY, probeCadence: 0 },
+        });
+        controller.setCachedDiagnostics(goalKey, makeDiagnostics());
+        const lock = controller.beginTestRun({
+          ...ctx,
+          words: SAMPLE_WORDS,
+          initialCount: 5,
+        });
+        return lock?.targets.map((t) => t.transition) ?? [];
+      };
+
+      expect(lockTargets(createMemoryKvStore())).toContain("th");
+
+      const cooled = createMemoryKvStore();
+      cooled.setItem(
+        TARGET_EFFICACY_STORAGE_PREFIX + goalKey,
+        JSON.stringify({
+          th: {
+            targetedRuns: 8,
+            baselineCostMs: 140,
+            latestCostMs: 150,
+            status: "cooling_down",
+            cooldownUntilMs: now + 60 * 60 * 1000,
+          },
+        }),
+      );
+      const targets = lockTargets(cooled);
+      expect(targets.length).toBeGreaterThan(0);
+      expect(targets).not.toContain("th");
     });
   });
 

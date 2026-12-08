@@ -24,6 +24,7 @@ import {
   Show,
 } from "solid-js";
 
+import { goalKeyOf } from "../../../analysis/adaptive";
 import {
   ensureGoalsInitialized,
   getActiveGoal,
@@ -53,6 +54,7 @@ import {
 import { GoalBar } from "./GoalBar";
 import { KeycapCutsceneModal } from "./KeycapCutsceneModal";
 import { LocalDataBar } from "./LocalDataBar";
+import { SpeedBankedStrip } from "./SpeedBankedStrip";
 import { SummaryStrip } from "./SummaryStrip";
 import { TraceInspector } from "./TraceInspector";
 
@@ -233,6 +235,13 @@ export function AnalysisPage(): JSXElement {
       <GoalBar
         totalLogs={summary().totalLogs}
         countsByGoal={summary().countsByGoal}
+      />
+
+      <SpeedBankedStrip
+        goalKey={(() => {
+          const goal = activeGoal();
+          return goal === null ? null : goalKeyOf(toGoalSpec(goal));
+        })()}
       />
 
       <SummaryStrip diagnostics={diagnostics()} activeGoal={activeGoal()} />

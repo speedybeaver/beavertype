@@ -11,7 +11,6 @@ import {
   type EmpiricalFingerGraph,
   type FingerCollision,
 } from "@monkeytype/analysis";
-import { Link } from "@tanstack/solid-router";
 import {
   createEffect,
   createResource,
@@ -87,15 +86,6 @@ function formatCollisionChar(
   return raw.toLowerCase();
 }
 
-function formatSinceLabel(sinceMs: number): string {
-  const hours = Math.round(sinceMs / (60 * 60 * 1000));
-  if (hours >= 48) {
-    const days = Math.round(hours / 24);
-    return `over ${days}d`;
-  }
-  return `over ${Math.max(1, hours)}h`;
-}
-
 export type CollisionReplayPayload = {
   clip: CutsceneClip;
   keyLabels: Record<string, string>;
@@ -117,10 +107,10 @@ export type ResultMilestoneCalloutProps = {
 };
 
 /**
- * Quiet, non-intrusive cross-session milestone pill shown on the result screen
- * when evaluateMilestones() fires a genuine improvement, or (if no milestone
- * fired and none has surfaced this session) a rare high-confidence same-finger
- * collision discovery callout with a lazy 0.3x replay link.
+ * Non-blocking result-screen callout: a rare high-confidence same-finger
+ * collision discovery with a lazy 0.3x replay link. Stays silent whenever a
+ * milestone fired (MilestoneCelebrationModal owns that moment) or a collision
+ * already surfaced this session.
  * All interactive elements use tabIndex={-1} so Tab restart flow stays untouched.
  */
 export function ResultMilestoneCallout(
@@ -228,104 +218,51 @@ export function ResultMilestoneCallout(
   };
 
   return (
-    <Show
-      when={!getIsScreenshotting() ? activeMilestone() : null}
-      fallback={
-        <Show when={!getIsScreenshotting() ? activeCollision() : null}>
-          {(col) => (
-            <div
-              role="status"
-              data-ui-element="resultCollisionCallout"
-              class="mx-auto mb-4 flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded bg-sub-alt px-3.5 py-2 text-xs text-sub"
+    <Show when={!getIsScreenshotting() ? activeCollision() : null}>
+      {(col) => (
+        <div
+          role="status"
+          data-ui-element="resultCollisionCallout"
+          class="mx-auto mb-4 flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded bg-sub-alt px-3.5 py-2 text-xs text-sub"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-error">
+              <Fa icon="fa-keyboard" fixedWidth />
+            </span>
+            <span>
+              Same-finger hop on{" "}
+              <span class="rounded bg-bg px-1.5 py-0.5 font-mono text-text">
+                {col().fromLabel}&rarr;{col().toLabel}
+              </span>{" "}
+              (
+              <span class="font-mono text-main">
+                +{col().collision.estimatedWpmTax.toFixed(1)} WPM upside
+              </span>
+              )
+            </span>
+            <span class="text-sub">&middot;</span>
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={loadingReplay()}
+              class="cursor-pointer text-main underline decoration-main/40 underline-offset-2 transition-colors hover:text-text"
+              onClick={() => void handleWatchReplay(col())}
             >
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-error">
-                  <Fa icon="fa-keyboard" fixedWidth />
-                </span>
-                <span>
-                  Same-finger hop on{" "}
-                  <span class="rounded bg-bg px-1.5 py-0.5 font-mono text-text">
-                    {col().fromLabel}&rarr;{col().toLabel}
-                  </span>{" "}
-                  (
-                  <span class="font-mono text-main">
-                    +{col().collision.estimatedWpmTax.toFixed(1)} WPM upside
-                  </span>
-                  )
-                </span>
-                <span class="text-sub">&middot;</span>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  disabled={loadingReplay()}
-                  class="cursor-pointer text-main underline decoration-main/40 underline-offset-2 transition-colors hover:text-text"
-                  onClick={() => void handleWatchReplay(col())}
-                >
-                  {loadingReplay() ? "Loading replay…" : "Watch 0.3x replay →"}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Dismiss collision callout"
-                class="cursor-pointer rounded p-1 text-sub transition-colors hover:text-text"
-                onClick={() => setActiveCollision(null)}
-              >
-                <Fa icon="fa-times" fixedWidth />
-              </button>
-            </div>
-          )}
-        </Show>
-      }
-    >
-      {(banner) => {
-        const m = () => banner().milestone;
-        const dropPct = (): number => Math.round(m().costDropRatio * 100);
-        return (
-          <div
-            role="status"
-            data-ui-element="resultMilestoneCallout"
-            class="mx-auto mb-4 flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded bg-sub-alt px-3.5 py-2 text-xs text-sub"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-main">
-                <Fa icon="fa-chart-line" fixedWidth />
-              </span>
-              <span class="font-medium text-text">Milestone</span>
-              <span class="rounded bg-bg px-1.5 py-0.5 font-mono text-main">
-                {m().transition}
-              </span>
-              <span>
-                {m().previousCostMs.toFixed(1)} ms &rarr;{" "}
-                {m().currentCostMs.toFixed(1)} ms (
-                <span class="text-main">-{dropPct()}%</span>)
-              </span>
-              <span class="text-main">+{m().wpmGain.toFixed(1)} goal WPM</span>
-              <span class="text-sub">{formatSinceLabel(m().sinceMs)}</span>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <Link
-                to="/analysis"
-                tabIndex={-1}
-                class="text-sub underline decoration-sub/40 underline-offset-2 transition-colors hover:text-text"
-              >
-                Analysis
-              </Link>
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Dismiss milestone"
-                class="cursor-pointer rounded p-1 text-sub transition-colors hover:text-text"
-                onClick={() => adaptiveEngine.clearActiveMilestone()}
-              >
-                <Fa icon="fa-times" fixedWidth />
-              </button>
-            </div>
+              {loadingReplay() ? "Loading replay…" : "Watch 0.3x replay →"}
+            </button>
           </div>
-        );
-      }}
+
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Dismiss collision callout"
+            class="cursor-pointer rounded p-1 text-sub transition-colors hover:text-text"
+            onClick={() => setActiveCollision(null)}
+          >
+            <Fa icon="fa-times" fixedWidth />
+          </button>
+        </div>
+      )}
     </Show>
   );
 }
