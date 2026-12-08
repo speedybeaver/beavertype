@@ -1,12 +1,28 @@
 import { Link } from "@tanstack/solid-router";
 import { format } from "date-fns/format";
-import { createSignal, JSXElement, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  JSXElement,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 
+import { hasPendingMilestone } from "../../../../analysis/adaptive";
+import {
+  getSessionLogsVersion,
+  isInsightPauseEnabled,
+  recordInsightShown,
+  resolvePostTestInsightModal,
+  type InsightModalPayload,
+} from "../../../../analysis/insight";
 import { isAuthenticated } from "../../../../auth/state";
 import { useRefWithUtils } from "../../../../hooks/useRefWithUtils";
 import { getUserData } from "../../../../queries/user";
 import { getIsScreenshotting } from "../../../../states/core";
 import { getGlarsesMode } from "../../../../states/glarses-mode";
+import { resultState } from "../../../../states/result";
 import * as Engine from "../../../../test/engine/commands";
 import { getResultData, getSaveStatus } from "../../../../test/engine/state";
 import { restartTest } from "../../../../test/test-logic";
@@ -17,6 +33,7 @@ import { Fa } from "../../../common/Fa";
 import { UserFlags } from "../../../common/UserFlags";
 import { KeycapCutsceneModal } from "../../analysis/KeycapCutsceneModal";
 import { MilestoneCelebrationModal } from "./MilestoneCelebrationModal";
+import { MotorInsightModal } from "./MotorInsightModal";
 import { ResultAdaptiveBanner } from "./ResultAdaptiveBanner";
 import { ResultButtons } from "./ResultButtons";
 import { ResultChart } from "./ResultChart";
@@ -40,6 +57,9 @@ export function TestResult(props: {
   let prefocusRef: HTMLDivElement | undefined;
   const [collisionCutscene, setCollisionCutscene] =
     createSignal<CollisionReplayPayload | null>(null);
+  const [insightModal, setInsightModal] =
+    createSignal<InsightModalPayload | null>(null);
+  let insightShownForResult = false;
 
   onMount(() => prefocusRef?.focus({ preventScroll: true }));
 
@@ -48,6 +68,52 @@ export function TestResult(props: {
     const el = resultEl();
     if (el === undefined) return;
     scrollToCenterOrTop(el.native);
+  });
+
+  // Modal priority rule: Milestone Celebration always takes precedence over Motor Insight.
+  createEffect(() => {
+    if (hasPendingMilestone()) {
+      setInsightModal(null);
+    }
+  });
+
+  createEffect(() => {
+    const data = getResultData();
+    getSessionLogsVersion();
+    const milestonePending = hasPendingMilestone();
+    if (
+      insightShownForResult ||
+      data === null ||
+      getGlarsesMode() ||
+      getIsScreenshotting() ||
+      !isInsightPauseEnabled() ||
+      milestonePending ||
+      collisionCutscene() !== null
+    ) {
+      return;
+    }
+
+    const isPersonalBest =
+      resultState.crown.visible &&
+      (resultState.crown.type === "normal" ||
+        resultState.crown.type === "pending");
+
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+    });
+
+    void resolvePostTestInsightModal({
+      isPersonalBest,
+      hasPendingMilestone,
+    }).then((payload) => {
+      if (cancelled || insightShownForResult || payload === null) {
+        return;
+      }
+      insightShownForResult = true;
+      recordInsightShown(payload.candidate.feature);
+      setInsightModal(payload);
+    });
   });
 
   return (
@@ -132,6 +198,26 @@ export function TestResult(props: {
             onClose={() => {
               setCollisionCutscene(null);
               prefocusRef?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+      </Show>
+      <Show when={insightModal()}>
+        {(payload) => (
+          <MotorInsightModal
+            candidate={payload().candidate}
+            clip={payload().clip}
+            keyLabels={payload().keyLabels}
+            keyToClique={payload().fingerGraph?.keyToClique}
+            cliques={payload().fingerGraph?.cliques}
+            edges={payload().edges}
+            onClose={() => {
+              setInsightModal(null);
+              prefocusRef?.focus({ preventScroll: true });
+            }}
+            onNextTest={() => {
+              setInsightModal(null);
+              void restartTest();
             }}
           />
         )}

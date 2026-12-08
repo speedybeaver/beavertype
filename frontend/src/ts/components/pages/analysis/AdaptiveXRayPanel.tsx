@@ -23,6 +23,10 @@ import {
   type AdaptiveRunSample,
   type TargetDiagnosticSnapshot,
 } from "../../../analysis/adaptive";
+import {
+  isInsightPauseEnabled,
+  setInsightPauseEnabled,
+} from "../../../analysis/insight";
 import { getConfig } from "../../../config/store";
 import { cn } from "../../../utils/cn";
 import * as Misc from "../../../utils/misc";
@@ -390,6 +394,24 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
 
           <button
             type="button"
+            role="switch"
+            aria-checked={isInsightPauseEnabled()}
+            aria-label="3s insight pause"
+            data-ui-element="insightPauseToggle"
+            class={cn(
+              "inline-flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs transition-colors",
+              isInsightPauseEnabled()
+                ? "bg-main/15 text-main"
+                : "bg-bg text-sub hover:text-text",
+            )}
+            onClick={() => setInsightPauseEnabled(!isInsightPauseEnabled())}
+          >
+            <Fa icon="fa-hourglass-half" fixedWidth />
+            <span>3s insight pause</span>
+          </button>
+
+          <button
+            type="button"
             aria-expanded={xrayOpen()}
             class={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded bg-bg px-3 py-1.5 text-xs transition-colors",
@@ -402,6 +424,10 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
           </button>
         </div>
       </div>
+
+      <p data-ui-element="insightPauseCaption" class="text-xs text-sub">
+        Pause Tab for 3s on rare high-signal motor insights
+      </p>
 
       <Show when={enabled()}>
         <div class="flex flex-wrap items-center gap-2 text-xs">
