@@ -410,6 +410,8 @@ export type BottleneckItem = {
   primaryCause?: PrimaryCause;
   /** Chunks only: chunkMeanDurationMs - (abMeanIkiMs + bcMeanIkiMs). */
   superAdditiveMs?: number;
+  /** Chunks only: max(0, chunkErrRate - (1 - (1 - errAB) * (1 - errBC))); priced at the imputed recovery cost. */
+  excessErrorRate?: number;
   /** Recency-weighted unrecovered (never fixed) error count. */
   unrecoveredErrs?: number;
 };

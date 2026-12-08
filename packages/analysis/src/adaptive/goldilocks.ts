@@ -22,7 +22,6 @@ export type GoldilocksResult = {
 };
 
 export type CnsFatigueReason =
-  | "error_spike"
   | "abort_rate"
   | "abort_streak"
   | "slowdown_with_errors";
@@ -32,11 +31,10 @@ export type CnsFatigueResult = {
   reason: CnsFatigueReason | null;
 };
 
-/** Consecutive session aborts that count as fatigue on their own. */
+/** Consecutive session aborts that (with degraded errors) count as fatigue. */
 export const CNS_FATIGUE_ABORT_STREAK = 12;
-const CNS_FATIGUE_RELATIVE_ERR = 1.5;
-const CNS_FATIGUE_RELATIVE_ERR_FLOOR = 0.09;
-const CNS_FATIGUE_SLOWDOWN_ERR_RISE = 0.02;
+/** Float slack so e.g. 0.35 - 0.2 still meets a 0.15 threshold. */
+const EPS = 1e-9;
 
 function mean(values: readonly number[]): number | null {
   if (values.length === 0) return null;
@@ -67,6 +65,13 @@ const ikis = (runs: readonly AdaptiveRunRecord[]): number[] =>
       ? [r.meanIkiMs]
       : [],
   );
+
+function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 === 1 ? (s[m] ?? 0) : ((s[m - 1] ?? 0) + (s[m] ?? 0)) / 2;
+}
 
 /**
  * Per-kind Goldilocks auto-pacing: compares the last N "adaptive" runs against
@@ -101,7 +106,8 @@ export function evaluateGoldilocks(
   } else if (
     probe.length >= policy.goldilocksMinProbeRuns &&
     adaptive.length >= policy.goldilocksMinProbeRuns &&
-    abortRate(adaptive) - abortRate(probe) > policy.goldilocksMaxAbortDelta
+    abortRate(adaptive) - abortRate(probe) >=
+      policy.goldilocksMaxAbortDelta - EPS
   ) {
     reason = "abort_delta";
   }
@@ -118,60 +124,49 @@ export function evaluateGoldilocks(
 }
 
 /**
- * Compound CNS-fatigue detector over the current session's runs. Fires on an
- * error spike, a worsening abort rate / long abort streak, or a slowdown that
- * comes WITH an error rise. An IKI slowdown alone never fires (slow and clean
- * is deliberate practice, not fatigue).
+ * Session-relative CNS-fatigue detector. Compares the latest window against
+ * the session's OWN first runs (never absolute thresholds) and fires only when
+ * errors degrade materially (>= +4pp and >= 10%) AND either aborts jump
+ * (+15pp or a 12-run streak) or median IKI slows >= 1.15x. A steady
+ * peak-hunting session never fires, however long or abort-heavy it is.
  */
 export function evaluateCnsFatigue(
   sessionRuns: readonly AdaptiveRunRecord[],
   policy: AdaptivePolicyConfig = DEFAULT_ADAPTIVE_POLICY,
 ): CnsFatigueResult {
-  if (sessionRuns.length < policy.cnsFatigueMinSessionRuns) {
-    return { fatigued: false, reason: null };
-  }
-  const early = sessionRuns.slice(0, policy.cnsFatigueWindowRuns);
+  const none: CnsFatigueResult = { fatigued: false, reason: null };
+  if (sessionRuns.length < policy.cnsFatigueMinSessionRuns) return none;
+  const early = sessionRuns.slice(0, policy.cnsFatigueBaselineRuns);
   const late = sessionRuns.slice(-policy.cnsFatigueWindowRuns);
   const earlyErr = mean(charErrs(early));
   const lateErr = mean(charErrs(late));
-  const errRise =
-    earlyErr !== null && lateErr !== null ? lateErr - earlyErr : null;
+  if (
+    earlyErr === null ||
+    lateErr === null ||
+    lateErr - earlyErr < policy.cnsFatigueCharErrDelta - EPS ||
+    lateErr < policy.cnsFatigueMinCharErr - EPS
+  ) {
+    return none;
+  }
 
   const fire = (reason: CnsFatigueReason): CnsFatigueResult => ({
     fatigued: true,
     reason,
   });
-
-  if (
-    errRise !== null &&
-    earlyErr !== null &&
-    lateErr !== null &&
-    (errRise >= policy.cnsFatigueCharErrDelta ||
-      (lateErr >= CNS_FATIGUE_RELATIVE_ERR * earlyErr &&
-        lateErr >= CNS_FATIGUE_RELATIVE_ERR_FLOOR))
-  ) {
-    return fire("error_spike");
-  }
   if (trailingAborts(sessionRuns) >= CNS_FATIGUE_ABORT_STREAK) {
     return fire("abort_streak");
   }
-  const lateCompletion = 1 - abortRate(late);
-  if (
-    lateCompletion < policy.cnsFatigueAbortFloor &&
-    lateCompletion < 1 - abortRate(early)
-  ) {
+  if (abortRate(late) - abortRate(early) >= policy.cnsFatigueAbortDelta - EPS) {
     return fire("abort_rate");
   }
-  const earlyIki = mean(ikis(early));
-  const lateIki = mean(ikis(late));
+  const earlyIki = median(ikis(early));
+  const lateIki = median(ikis(late));
   if (
     earlyIki !== null &&
     lateIki !== null &&
-    lateIki >= policy.cnsFatigueSlowdownRatio * earlyIki &&
-    errRise !== null &&
-    errRise >= CNS_FATIGUE_SLOWDOWN_ERR_RISE
+    lateIki >= policy.cnsFatigueSlowdownRatio * earlyIki
   ) {
     return fire("slowdown_with_errors");
   }
-  return { fatigued: false, reason: null };
+  return none;
 }

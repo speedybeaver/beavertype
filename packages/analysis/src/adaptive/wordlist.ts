@@ -88,7 +88,8 @@ function overlapsConstituent(a: string, b: string): boolean {
  * Picks up to maxTargets bottlenecks (at most maxChunkTargets 3-char chunks),
  * sampled without replacement by estimatedWpmGain plus an exploration bonus
  * for low-confidence transitions. Features with fewer than minPoolSize
- * candidate words are skipped, and a pick drops every candidate that shares
+ * candidate words are skipped (minPoolSizeSmallHighError for confident
+ * errorRate >= highErrorPoolRate features on small wordlists), and a pick drops every candidate that shares
  * a constituent with it. Returns [] when fewer than minTargets qualify.
  */
 export function selectTargets(
@@ -99,11 +100,20 @@ export function selectTargets(
   const policy = options.policy ?? DEFAULT_ADAPTIVE_POLICY;
   const rng = options.rng ?? Math.random;
   const minPool = minPoolSizeFor(index, policy);
+  const isSmall = index.words.length < policy.largeWordlistThreshold;
 
   let candidates: AdaptiveTarget[] = [];
   for (const b of diagnostics.bottlenecks) {
     if (options.excludedTargets?.has(b.transition) === true) continue;
-    if ((index.poolSize.get(b.transition) ?? 0) < minPool) continue;
+    // confident high-error features ("ul" 37% -> could/would/should) may use a 3-word pool
+    const highError =
+      isSmall &&
+      b.confidence !== "low" &&
+      b.errorRate >= policy.highErrorPoolRate;
+    const floor = highError
+      ? Math.min(minPool, policy.minPoolSizeSmallHighError)
+      : minPool;
+    if ((index.poolSize.get(b.transition) ?? 0) < floor) continue;
     // Chunks only enter attribute()'s list with non-low confidence; never explore them.
     const isChunk = b.featureKind === "chunk";
     const weight =

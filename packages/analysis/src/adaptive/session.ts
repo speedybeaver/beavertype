@@ -14,6 +14,7 @@ import {
   evaluateGoldilocks,
   type AdaptiveRunRecord,
 } from "./goldilocks";
+import { getCoolingDownTargets, type TargetEfficacyState } from "./efficacy";
 import { selectTargets, type WordlistIndex } from "./wordlist";
 
 /** Locked per-goal run parameters; Tab restarts re-sample words with the same lock. */
@@ -57,6 +58,8 @@ export type ResolveSessionInput = {
   policy?: AdaptivePolicyConfig;
   rng?: Rng;
   excludedTargets?: ReadonlySet<string>;
+  /** Per-user bandit state; targets cooling down at `now` are excluded from fresh picks. */
+  targetEfficacy?: TargetEfficacyState;
   /** Recent finished runs for this goal (oldest -> newest) for Goldilocks pacing of fresh locks. */
   recentRuns?: readonly AdaptiveRunRecord[];
   /** This session's finished runs (oldest -> newest); CNS fatigue backs `p` off. */
@@ -104,13 +107,23 @@ export function resolveSession(
   };
 }
 
+function excludedFor(input: ResolveSessionInput): Set<string> {
+  const out = new Set(input.excludedTargets);
+  if (input.targetEfficacy !== undefined) {
+    for (const t of getCoolingDownTargets(input.targetEfficacy, input.now)) {
+      out.add(t);
+    }
+  }
+  return out;
+}
+
 function rerollAfterAbortStreak(
   current: AdaptiveLock,
   input: ResolveSessionInput,
   policy: AdaptivePolicyConfig,
 ): AdaptiveLock {
   const rng = input.rng ?? Math.random;
-  const excluded = new Set(input.excludedTargets);
+  const excluded = excludedFor(input);
   for (const t of current.targets) excluded.add(t.transition);
   let targets = selectTargets(input.diagnostics, input.index, {
     policy,
@@ -144,7 +157,7 @@ function rollLock(
   const targets = selectTargets(input.diagnostics, input.index, {
     policy,
     rng,
-    excludedTargets: input.excludedTargets,
+    excludedTargets: excludedFor(input),
   });
   if (targets.length === 0) return probe;
   let p = evaluateGoldilocks(input.recentRuns ?? [], policy).effectiveP;

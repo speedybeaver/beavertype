@@ -438,6 +438,9 @@ function loadLastRun(
   }
 }
 
+const isFiniteNumber = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
+
 function loadAllMilestoneBaselines(
   store: KeyValueStorage | null,
 ): Record<string, MilestoneBaseline> {
@@ -467,6 +470,13 @@ function loadAllMilestoneBaselines(
             estimatedWpmGain: entry["estimatedWpmGain"],
             rawN: entry["rawN"],
             capturedAt: entry["capturedAt"],
+            // Draft 3 optional fields; older entries lack them
+            ...(isFiniteNumber(entry["errorRate"])
+              ? { errorRate: entry["errorRate"] }
+              : {}),
+            ...(isFiniteNumber(entry["freqShare"])
+              ? { freqShare: entry["freqShare"] }
+              : {}),
           };
         }
       }

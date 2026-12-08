@@ -1,4 +1,4 @@
-/** Every tunable knob of the adaptive engine (Draft 2: calibrated on Track 2.0's 237 real logs). */
+/** Every tunable knob of the adaptive engine (Draft 3: recalibrated on Draft 2's 1,063 live logs). */
 export type AdaptivePolicyConfig = {
   policyVersion: string;
   /** Per-word roll probability on "adaptive" runs (keep <= 0.45). */
@@ -15,6 +15,9 @@ export type AdaptivePolicyConfig = {
   largeWordlistThreshold: number;
   minPoolSizeLarge: number;
   minPoolSizeSmall: number;
+  /** Small-wordlist pool floor for confident bottlenecks with errorRate >= highErrorPoolRate ("ul" -> could/would/should). */
+  minPoolSizeSmallHighError: number;
+  highErrorPoolRate: number;
   /** Recent words excluded from adaptive and uniform picks when possible. */
   antiRepeatWindow: number;
   sessionIdleMs: number;
@@ -38,19 +41,43 @@ export type AdaptivePolicyConfig = {
   goldilocksBackoffP: number;
   /** CNS fatigue: session runs required before evaluating. */
   cnsFatigueMinSessionRuns: number;
-  /** CNS fatigue: early-baseline vs latest window size. */
+  /** CNS fatigue: the session's own early baseline (first N runs). */
+  cnsFatigueBaselineRuns: number;
+  /** CNS fatigue: latest window size compared against the early baseline. */
   cnsFatigueWindowRuns: number;
-  /** CNS fatigue: absolute charErr rise that fires on its own. */
+  /** CNS fatigue: required charErr rise vs the early baseline (necessary, never sufficient). */
   cnsFatigueCharErrDelta: number;
-  /** CNS fatigue: latest completion-rate floor (fires only if also below the early baseline). */
-  cnsFatigueAbortFloor: number;
-  /** CNS fatigue: IKI slowdown ratio; fires ONLY with a >= +0.02 charErr rise. */
+  /** CNS fatigue: latest charErr floor (necessary, never sufficient). */
+  cnsFatigueMinCharErr: number;
+  /** CNS fatigue: abort-rate rise vs the early baseline that (with errors) fires. */
+  cnsFatigueAbortDelta: number;
+  /** CNS fatigue: median IKI slowdown ratio that (with errors) fires. */
   cnsFatigueSlowdownRatio: number;
+  /** Target efficacy: targeted runs before a target can be judged. */
+  efficacyMinTargetedRuns: number;
+  /** Target efficacy: latest/baseline cost ratio that counts as a regression. */
+  efficacyCostWorsenRatio: number;
+  /** Target efficacy: errorRate rise that counts as a regression. */
+  efficacyErrorRateRise: number;
+  /** Target efficacy: targeted runs after which a stagnant target cools down. */
+  efficacyStagnantTargetedRuns: number;
+  /** Target efficacy: latest/baseline cost ratio still counted as stagnant (< 2% better). */
+  efficacyStagnantCostRatio: number;
+  efficacyCooldownMs: number;
+  /** Motor insight: min ms between popups. */
+  insightCooldownMs: number;
+  insightMaxPerSession: number;
+  /** Motor insight: a dismissed feature stays muted this long. */
+  insightDismissTtlMs: number;
+  /** Motor insight: errors/aborts on one word/feature this session before it fires. */
+  insightRepeatErrorMin: number;
+  insightMinDirectionalTax: number;
+  insightMinCollisionTax: number;
 };
 
 export const DEFAULT_ADAPTIVE_POLICY: Readonly<AdaptivePolicyConfig> =
   Object.freeze({
-    policyVersion: "d2.0",
+    policyVersion: "d3.0",
     adaptiveWordProbability: 0.35,
     probeCadence: 0.2,
     coldStartCompletedTests: 5,
@@ -60,11 +87,13 @@ export const DEFAULT_ADAPTIVE_POLICY: Readonly<AdaptivePolicyConfig> =
     largeWordlistThreshold: 500,
     minPoolSizeLarge: 8,
     minPoolSizeSmall: 4,
+    minPoolSizeSmallHighError: 3,
+    highErrorPoolRate: 0.15,
     antiRepeatWindow: 18,
     sessionIdleMs: 30 * 60 * 1000,
     minCrossSessionMs: 6 * 60 * 60 * 1000,
-    minCostDropRatio: 0.1,
-    minGoalWpmGain: 0.5,
+    minCostDropRatio: 0.12,
+    minGoalWpmGain: 0.25,
     maxMilestonesPerSession: 1,
     maxChunkTargets: 2,
     goldilocksWindowRuns: 15,
@@ -74,11 +103,25 @@ export const DEFAULT_ADAPTIVE_POLICY: Readonly<AdaptivePolicyConfig> =
     goldilocksMaxAbortDelta: 0.15,
     goldilocksMaxAbortStreak: 10,
     goldilocksBackoffP: 0.2,
-    cnsFatigueMinSessionRuns: 20,
+    cnsFatigueMinSessionRuns: 25,
+    cnsFatigueBaselineRuns: 10,
     cnsFatigueWindowRuns: 15,
-    cnsFatigueCharErrDelta: 0.03,
-    cnsFatigueAbortFloor: 0.88,
+    cnsFatigueCharErrDelta: 0.04,
+    cnsFatigueMinCharErr: 0.1,
+    cnsFatigueAbortDelta: 0.15,
     cnsFatigueSlowdownRatio: 1.15,
+    efficacyMinTargetedRuns: 15,
+    efficacyCostWorsenRatio: 1.05,
+    efficacyErrorRateRise: 0.04,
+    efficacyStagnantTargetedRuns: 40,
+    efficacyStagnantCostRatio: 0.98,
+    efficacyCooldownMs: 24 * 60 * 60 * 1000,
+    insightCooldownMs: 15 * 60 * 1000,
+    insightMaxPerSession: 2,
+    insightDismissTtlMs: 30 * 24 * 60 * 60 * 1000,
+    insightRepeatErrorMin: 3,
+    insightMinDirectionalTax: 0.3,
+    insightMinCollisionTax: 0.5,
   });
 
 /** A selected target transition with its relative pick weight. */
