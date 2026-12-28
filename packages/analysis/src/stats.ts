@@ -520,13 +520,20 @@ export function mergeStats(a: WindowedStats, b: WindowedStats): WindowedStats {
 
 /**
  * Purely accumulates one AlignedLog into an optional existing WindowedStats.
- * Does not mutate `existing`.
+ * Does not mutate `existing`. Skips "drill" and "cold_check" logs so they
+ * never contaminate Test-mode baselines or diagnostics.
  */
 export function accumulate(
   aligned: AlignedLog,
   existing?: WindowedStats,
   options?: AccumulateOptions,
 ): WindowedStats {
+  if (
+    aligned.settings.source === "drill" ||
+    aligned.settings.source === "cold_check"
+  ) {
+    return existing ?? createEmptyStats();
+  }
   const delta = accumulateSingleLog(aligned, options);
   if (existing === undefined) {
     return delta;

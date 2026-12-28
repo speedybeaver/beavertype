@@ -107,5 +107,19 @@ export {
   type CutsceneKeyEvent,
   type CutsceneOptions,
 } from "./cutscene";
+export {
+  computeSumOfBest,
+  extractCleanWordSplits,
+  findCostliestWordInRun,
+  MAX_CLEAN_SPLIT_MS,
+  MIN_CLEAN_SPLITS,
+  MIN_COSTLIEST_WORD_GAP_MS,
+  SPLIT_BEST_PERCENTILE,
+  SPLIT_WINDOW_SIZE,
+  type CleanWordSplit,
+  type CostliestWordResult,
+  type SumOfBestResult,
+  type WordSplitStats,
+} from "./splits";
 export { estimatePollingQuantum } from "./math";
 export * from "./adaptive";

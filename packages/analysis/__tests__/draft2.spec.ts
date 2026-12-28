@@ -336,8 +336,10 @@ describe("buildEmpiricalFingerGraph", () => {
   });
 
   it("applies the Beta(1,1) threshold: 0/5 and 1/11 pass, 1/5 fails", () => {
+    // Include a proven-roll pair so the user passes the rollover guard.
+    const roll = { "KeyA->KeyL": pair(9, 10, -30) };
     const one = (p: CodePairBucketStats): number =>
-      buildEmpiricalFingerGraph({ "KeyF->KeyR": p }).collisions.length;
+      buildEmpiricalFingerGraph({ ...roll, "KeyF->KeyR": p }).collisions.length;
     expect(one(pair(0, 5, 30))).toBe(1);
     expect(one(pair(0, 6, 30))).toBe(1);
     expect(one(pair(1, 11, 30))).toBe(1);
@@ -345,8 +347,23 @@ describe("buildEmpiricalFingerGraph", () => {
     expect(one(pair(0, 4, 30))).toBe(0); // < 5 samples
     expect(one(pair(0, 5, 20))).toBe(0); // flight < 25ms
     expect(
-      buildEmpiricalFingerGraph({ "KeyQ->KeyP": pair(0, 10, 60) }).collisions,
+      buildEmpiricalFingerGraph({ ...roll, "KeyQ->KeyP": pair(0, 10, 60) })
+        .collisions,
     ).toEqual([]); // too far apart
+  });
+
+  it("returns 0 collisions and 0 cliques for a non-rollover typist", () => {
+    const graph = buildEmpiricalFingerGraph({
+      "KeyC->KeyD": pair(0, 20, 45),
+      "KeyD->KeyF": pair(0, 20, 40),
+      "KeyF->KeyG": pair(0, 20, 50),
+      "KeyD->KeyE": pair(1, 20, 35),
+      "KeyE->KeyD": pair(1, 20, 30),
+    });
+    expect(graph.collisions).toEqual([]);
+    expect(graph.cliques).toEqual([]);
+    expect(graph.keyToClique).toEqual({});
+    expect(graph.directionalCollisions).toEqual([]);
   });
 
   it("prices estimatedWpmTax only when the user's speed is known", () => {
@@ -810,6 +827,7 @@ describe("cutscene extractor", () => {
     const graph = buildEmpiricalFingerGraph({
       "KeyT->KeyH": pair(0, 10, 40),
       "KeyH->KeyT": pair(0, 10, 40),
+      "KeyA->KeyL": pair(9, 10, -30),
     });
     const clip = extractCutsceneClip([err, clean, slow], "th", graph);
     expect(clip).toMatchObject({

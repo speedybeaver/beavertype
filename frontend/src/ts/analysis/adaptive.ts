@@ -691,9 +691,9 @@ export function createAdaptiveController(
   const loadLanguageWords =
     options.loadLanguageWords ?? defaultLoadLanguageWords;
 
-  // Default ON; only an explicit "false" opts out.
+  // Default OFF; only an explicit "true" opts in (legacy/experimental toggle).
   const readInitialEnabled = (): boolean =>
-    safeGetItem(localStore, ADAPTIVE_ENABLED_STORAGE_KEY) !== "false";
+    safeGetItem(localStore, ADAPTIVE_ENABLED_STORAGE_KEY) === "true";
   const readInitialReveal = (): boolean =>
     safeGetItem(localStore, REVEAL_TARGET_ON_RESULT_STORAGE_KEY) === "true";
 

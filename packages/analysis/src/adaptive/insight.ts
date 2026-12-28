@@ -226,7 +226,7 @@ function collisionInsight(
         kind: "directional_collision",
         feature,
         headline: `${f}→${t} jams, but ${t}→${f} rolls ${Math.round(d.reverseRolloverRatio * 100)}%`,
-        detail: `${f}→${t} rolls ${Math.round(d.forwardRolloverRatio * 100)}% with a ${Math.round(d.forwardFlightMs)}ms gap: one finger on the way in, two on the way out. Worth ~${d.estimatedWpmTax.toFixed(1)} WPM.`,
+        detail: `${f}→${t} rolls ${Math.round(d.forwardRolloverRatio * 100)}% with a ${Math.round(d.forwardFlightMs)}ms gap: often pauses on ${f}→${t}, rolls on ${t}→${f}. Worth ~${d.estimatedWpmTax.toFixed(1)} WPM.`,
       },
     };
   }
@@ -246,7 +246,7 @@ function collisionInsight(
       c: {
         kind: "directional_collision",
         feature,
-        headline: `${f}→${t} is a same-finger hop`,
+        headline: `${f}→${t} rarely rolls (${Math.round(c.rolloverRatio * 100)}%)`,
         detail: `${f}→${t} rolls ${Math.round(c.rolloverRatio * 100)}% with a ${Math.round(c.meanFlightMs)}ms gap. Worth ~${c.estimatedWpmTax.toFixed(1)} WPM.`,
       },
     };

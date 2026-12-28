@@ -101,6 +101,20 @@ describe("validateRawLogV1_1", () => {
     expect(() => parseRawLogV1_1({ v: "1.0" })).toThrow(/Invalid RawLogV1_1:/);
   });
 
+  it("accepts cold_check log source", () => {
+    const log = makeTestLog({
+      settings: {
+        stopOnError: false,
+        blindMode: false,
+        lazyMode: false,
+        emulatedLayout: null,
+        source: "cold_check",
+      },
+    });
+    const res = validateRawLogV1_1(log);
+    expect(res.ok).toBe(true);
+  });
+
   it("validates canonical Crockford Base32 ULIDs", () => {
     expect(isValidUlid("01JDM8Z6N3K8Q7M4W2P9V1X0AB")).toBe(true);
     expect(isValidUlid("short")).toBe(false);
