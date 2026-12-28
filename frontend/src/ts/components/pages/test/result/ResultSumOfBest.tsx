@@ -58,7 +58,7 @@ export function ResultSumOfBest(props: ResultSumOfBestProps): JSXElement {
       if (logs.length === 0) return null;
 
       let wordList = providedWordList;
-      if (wordList === undefined && language !== "") {
+      if (wordList === undefined) {
         try {
           const loaded = await getLanguage(language);
           wordList = loaded.words;
