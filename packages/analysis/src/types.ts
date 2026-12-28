@@ -1,6 +1,6 @@
 export type Platform = "mac" | "win" | "linux" | "other";
 
-export type LogSource = "free" | "assessment" | "drill";
+export type LogSource = "free" | "assessment" | "drill" | "cold_check";
 
 export type GoalKind = "peak" | "sustained";
 

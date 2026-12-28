@@ -118,12 +118,23 @@ export function buildEmpiricalFingerGraph(
   let totalN = 0;
   let totalFlight = 0;
   let totalFlightN = 0;
+  let totalRolloverCount = 0;
+  let totalRolloverN = 0;
+  let maxPairRolloverRatio = 0;
   for (const [key, pair] of Object.entries(codePairs)) {
     const codes = parsePairKey(key);
     if (codes === null) continue;
     totalN += pair.n;
     totalFlight += pair.sumFlightMs;
     totalFlightN += pair.flightN;
+    totalRolloverCount += pair.rolloverCount;
+    totalRolloverN += pair.rolloverN;
+    if (pair.rolloverN >= FINGER_GRAPH_MIN_SAMPLES) {
+      const ratio = pair.rolloverCount / pair.rolloverN;
+      if (ratio > maxPairRolloverRatio) {
+        maxPairRolloverRatio = ratio;
+      }
+    }
     edges.set(key, {
       from: codes[0],
       to: codes[1],
@@ -131,6 +142,22 @@ export function buildEmpiricalFingerGraph(
       pRoll: (pair.rolloverCount + 1) / (pair.rolloverN + 2),
       meanFlightMs: pair.flightN > 0 ? pair.sumFlightMs / pair.flightN : null,
     });
+  }
+
+  // Guard matching attribute.ts: typists who don't overlap keys have no
+  // rollover separation, so near-zero rollover can't distinguish finger cliques.
+  const overallRolloverRatio =
+    totalRolloverN > 0 ? totalRolloverCount / totalRolloverN : null;
+  const userExhibitsRollover =
+    (overallRolloverRatio !== null && overallRolloverRatio >= 0.15) ||
+    maxPairRolloverRatio >= 0.3;
+  if (!userExhibitsRollover) {
+    return {
+      collisions: [],
+      cliques: [],
+      keyToClique: {},
+      directionalCollisions: [],
+    };
   }
 
   const refFlightMs = totalFlightN > 0 ? totalFlight / totalFlightN : 0;

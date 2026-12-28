@@ -312,15 +312,15 @@ describe("analysis/adaptive", () => {
     vi.restoreAllMocks();
   });
 
-  describe("feature flag (default ON, explicit opt-out)", () => {
-    it("defaults to ON when no preference is stored", () => {
+  describe("feature flag (default OFF, explicit opt-in)", () => {
+    it("defaults to OFF when no preference is stored", () => {
       const localStore = createMemoryKvStore();
       const controller = createAdaptiveController({
         localStorage: localStore,
         sessionStorage: createMemoryKvStore(),
       });
       expect(localStore.getItem(ADAPTIVE_ENABLED_STORAGE_KEY)).toBeNull();
-      expect(controller.isEnabled()).toBe(true);
+      expect(controller.isEnabled()).toBe(false);
       expect(controller.isRevealTargetOnResult()).toBe(false);
     });
 
@@ -1024,6 +1024,7 @@ describe("analysis/adaptive", () => {
           rng: createDeterministicRng(3),
           policy: { ...DEFAULT_ADAPTIVE_POLICY, probeCadence: 0 },
         });
+        controller.setEnabled(true);
         controller.setCachedDiagnostics(goalKey, makeDiagnostics());
         const lock = controller.beginTestRun({
           ...ctx,
@@ -1134,6 +1135,7 @@ describe("analysis/adaptive", () => {
       });
 
       // A fresh lock now rolls under backoff, still "adaptive".
+      controller.setEnabled(true);
       controller.setCachedDiagnostics(goalKey, makeDiagnostics());
       const lock = controller.beginTestRun({
         ...ctx,
@@ -1151,6 +1153,7 @@ describe("analysis/adaptive", () => {
     it("re-rolls an adaptive lock at p=0.20 after 10 Tab aborts", () => {
       const now = 1_796_000_000_000;
       const { controller, goalKey } = setup(() => now);
+      controller.setEnabled(true);
       controller.setCachedDiagnostics(goalKey, makeDiagnostics());
       const begin = (): ReturnType<typeof controller.beginTestRun> =>
         controller.beginTestRun({

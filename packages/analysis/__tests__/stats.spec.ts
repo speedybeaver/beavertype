@@ -35,6 +35,48 @@ function buildTimedEvents(
 }
 
 describe("stats (windowed accumulation, pause filtering, merge, decay)", () => {
+  it("ignores drill and cold_check logs in accumulate()", () => {
+    const events = buildTimedEvents(
+      "the quick",
+      [50, 50, 50, 50, 50, 50, 50, 50],
+      60,
+    );
+    const freeAligned = align(makeTestLog({ target: "the quick", events }));
+    const drillAligned = align(
+      makeTestLog({
+        target: "the quick",
+        events,
+        settings: {
+          stopOnError: false,
+          blindMode: false,
+          lazyMode: false,
+          emulatedLayout: null,
+          source: "drill",
+        },
+      }),
+    );
+    const coldCheckAligned = align(
+      makeTestLog({
+        target: "the quick",
+        events,
+        settings: {
+          stopOnError: false,
+          blindMode: false,
+          lazyMode: false,
+          emulatedLayout: null,
+          source: "cold_check",
+        },
+      }),
+    );
+
+    expect(accumulate(drillAligned)).toEqual(createEmptyStats());
+    expect(accumulate(coldCheckAligned)).toEqual(createEmptyStats());
+
+    const base = accumulate(freeAligned);
+    expect(accumulate(drillAligned, base)).toBe(base);
+    expect(accumulate(coldCheckAligned, base)).toBe(base);
+  });
+
   it("guards iki === 0 before Math.log so log moments never become -Infinity or NaN", () => {
     const events = buildTimedEvents("the", [0, 48], 60);
     const aligned = align(makeTestLog({ target: "the", events }));

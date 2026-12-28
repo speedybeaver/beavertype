@@ -1,7 +1,7 @@
 import type { RawLogV1_1 } from "@monkeytype/analysis";
 import type { JSXElement } from "solid-js";
 
-import { render, waitFor } from "@solidjs/testing-library";
+import { render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/solid-router", () => ({
@@ -178,7 +178,7 @@ describe("TestResult MotorInsightModal mount & modal priority", () => {
     ).toBeNull();
   });
 
-  it("opens MotorInsightModal on TestResult when no milestone is pending and repeat error fires", async () => {
+  it("never mounts MotorInsightModal on TestResult even when repeat errors fire (Phase 0B trust reset)", async () => {
     const now = Date.now();
     recordSessionRawLog(makeSlipLog(1, now - 20_000));
     recordSessionRawLog(makeSlipLog(2, now - 10_000));
@@ -186,15 +186,16 @@ describe("TestResult MotorInsightModal mount & modal priority", () => {
 
     const { container } = render(() => <TestResult />);
 
-    await waitFor(() => {
-      expect(
-        container.querySelector('[data-ui-element="motorInsightModal"]'),
-      ).not.toBeNull();
-    });
-
+    // Flush microtasks to verify no async modal appears.
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(
-      container.querySelector('[data-ui-element="motorInsightHeadline"]')
-        ?.textContent,
-    ).toContain(`"should"`);
+      container.querySelector('[data-ui-element="motorInsightModal"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-ui-element="milestoneCelebrationModal"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-ui-element="resultCollisionCallout"]'),
+    ).toBeNull();
   });
 });

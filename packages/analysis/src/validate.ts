@@ -22,6 +22,7 @@ const VALID_SOURCES: ReadonlySet<string> = new Set<LogSource>([
   "free",
   "assessment",
   "drill",
+  "cold_check",
 ]);
 
 const VALID_GOAL_KINDS: ReadonlySet<string> = new Set<GoalKind>([
@@ -87,7 +88,7 @@ function validateSettings(
   if (typeof source !== "string" || !VALID_SOURCES.has(source)) {
     issues.push({
       path: "settings.source",
-      message: 'must be one of "free", "assessment", "drill"',
+      message: 'must be one of "free", "assessment", "drill", "cold_check"',
     });
   }
 

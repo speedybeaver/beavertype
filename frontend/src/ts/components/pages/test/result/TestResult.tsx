@@ -1,28 +1,12 @@
 import { Link } from "@tanstack/solid-router";
 import { format } from "date-fns/format";
-import {
-  createEffect,
-  createSignal,
-  JSXElement,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { JSXElement, onMount, Show } from "solid-js";
 
-import { hasPendingMilestone } from "../../../../analysis/adaptive";
-import {
-  getSessionLogsVersion,
-  isInsightPauseEnabled,
-  recordInsightShown,
-  resolvePostTestInsightModal,
-  type InsightModalPayload,
-} from "../../../../analysis/insight";
 import { isAuthenticated } from "../../../../auth/state";
 import { useRefWithUtils } from "../../../../hooks/useRefWithUtils";
 import { getUserData } from "../../../../queries/user";
 import { getIsScreenshotting } from "../../../../states/core";
 import { getGlarsesMode } from "../../../../states/glarses-mode";
-import { resultState } from "../../../../states/result";
 import * as Engine from "../../../../test/engine/commands";
 import { getResultData, getSaveStatus } from "../../../../test/engine/state";
 import { restartTest } from "../../../../test/test-logic";
@@ -31,19 +15,13 @@ import { scrollToCenterOrTop } from "../../../../utils/misc";
 import { Button } from "../../../common/Button";
 import { Fa } from "../../../common/Fa";
 import { UserFlags } from "../../../common/UserFlags";
-import { KeycapCutsceneModal } from "../../analysis/KeycapCutsceneModal";
-import { MilestoneCelebrationModal } from "./MilestoneCelebrationModal";
-import { MotorInsightModal } from "./MotorInsightModal";
 import { ResultAdaptiveBanner } from "./ResultAdaptiveBanner";
 import { ResultButtons } from "./ResultButtons";
 import { ResultChart } from "./ResultChart";
 import { ResultMainStats } from "./ResultMainStats";
-import {
-  ResultMilestoneCallout,
-  type CollisionReplayPayload,
-} from "./ResultMilestoneCallout";
 import { ResultReplay } from "./ResultReplay";
 import { ResultSecondaryStats } from "./ResultSecondaryStats";
+import { ResultSumOfBest } from "./ResultSumOfBest";
 import { ResultWordsHistory } from "./ResultWordsHistory";
 
 // clicks on these keep their own focus
@@ -55,11 +33,6 @@ export function TestResult(props: {
   ref?: (el: HTMLDivElement) => void;
 }): JSXElement {
   let prefocusRef: HTMLDivElement | undefined;
-  const [collisionCutscene, setCollisionCutscene] =
-    createSignal<CollisionReplayPayload | null>(null);
-  const [insightModal, setInsightModal] =
-    createSignal<InsightModalPayload | null>(null);
-  let insightShownForResult = false;
 
   onMount(() => prefocusRef?.focus({ preventScroll: true }));
 
@@ -68,52 +41,6 @@ export function TestResult(props: {
     const el = resultEl();
     if (el === undefined) return;
     scrollToCenterOrTop(el.native);
-  });
-
-  // Modal priority rule: Milestone Celebration always takes precedence over Motor Insight.
-  createEffect(() => {
-    if (hasPendingMilestone()) {
-      setInsightModal(null);
-    }
-  });
-
-  createEffect(() => {
-    const data = getResultData();
-    getSessionLogsVersion();
-    const milestonePending = hasPendingMilestone();
-    if (
-      insightShownForResult ||
-      data === null ||
-      getGlarsesMode() ||
-      getIsScreenshotting() ||
-      !isInsightPauseEnabled() ||
-      milestonePending ||
-      collisionCutscene() !== null
-    ) {
-      return;
-    }
-
-    const isPersonalBest =
-      resultState.crown.visible &&
-      (resultState.crown.type === "normal" ||
-        resultState.crown.type === "pending");
-
-    let cancelled = false;
-    onCleanup(() => {
-      cancelled = true;
-    });
-
-    void resolvePostTestInsightModal({
-      isPersonalBest,
-      hasPendingMilestone,
-    }).then((payload) => {
-      if (cancelled || insightShownForResult || payload === null) {
-        return;
-      }
-      insightShownForResult = true;
-      recordInsightShown(payload.candidate.feature);
-      setInsightModal(payload);
-    });
   });
 
   return (
@@ -165,9 +92,7 @@ export function TestResult(props: {
                 />
               </div>
               <ResultSecondaryStats result={test().completedEvent} />
-              <ResultMilestoneCallout
-                onReplayCollision={(payload) => setCollisionCutscene(payload)}
-              />
+              <ResultSumOfBest result={test().completedEvent} />
               <ResultAdaptiveBanner />
               <ResultWordsHistory eventLog={test().eventLog} />
               <ResultReplay />
@@ -183,43 +108,6 @@ export function TestResult(props: {
 
             <Watermark />
           </div>
-        )}
-      </Show>
-      <MilestoneCelebrationModal
-        onClose={() => prefocusRef?.focus({ preventScroll: true })}
-      />
-      <Show when={collisionCutscene()}>
-        {(payload) => (
-          <KeycapCutsceneModal
-            clip={payload().clip}
-            keyLabels={payload().keyLabels}
-            keyToClique={payload().graph.keyToClique}
-            cliques={payload().graph.cliques}
-            onClose={() => {
-              setCollisionCutscene(null);
-              prefocusRef?.focus({ preventScroll: true });
-            }}
-          />
-        )}
-      </Show>
-      <Show when={insightModal()}>
-        {(payload) => (
-          <MotorInsightModal
-            candidate={payload().candidate}
-            clip={payload().clip}
-            keyLabels={payload().keyLabels}
-            keyToClique={payload().fingerGraph?.keyToClique}
-            cliques={payload().fingerGraph?.cliques}
-            edges={payload().edges}
-            onClose={() => {
-              setInsightModal(null);
-              prefocusRef?.focus({ preventScroll: true });
-            }}
-            onNextTest={() => {
-              setInsightModal(null);
-              void restartTest();
-            }}
-          />
         )}
       </Show>
     </div>

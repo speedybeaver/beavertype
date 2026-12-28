@@ -351,8 +351,8 @@ export function AdaptiveXRayPanel(props: AdaptiveXRayPanelProps): JSXElement {
             {statusPillLabel()}
           </span>
           <span class="text-xs text-sub">
-            Stealth word selection for standard words &amp; time tests (default
-            on)
+            Stealth word selection for standard words &amp; time tests (legacy /
+            experimental, default off)
           </span>
         </div>
 
