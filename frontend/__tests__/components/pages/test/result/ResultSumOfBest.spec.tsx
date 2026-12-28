@@ -13,6 +13,7 @@ function makeFreeLog(
   idx: number,
   startedAt: number,
   msPerCharByWord: Record<string, number>,
+  aborted = false,
 ): RawLogV1_1 {
   const words = ["the", "should", "end"];
   const events: KeyEventV1_1[] = [];
@@ -38,8 +39,8 @@ function makeFreeLog(
 
   return {
     v: "1.1",
-    logId: `01JDM9Z6N3K8Q7M4W2P9S0B0${String(idx).padStart(2, "0")}`,
-    aborted: false,
+    logId: `01JDM9Z6N3K8Q7M4W2P9S0B${String(idx).padStart(3, "0")}`,
+    aborted,
     startedAt,
     appVersion: "test",
     clock: "event.timeStamp",
@@ -79,16 +80,13 @@ describe("ResultSumOfBest", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders quiet sum of best WPM and costliest word when >= 5 clean splits exist", async () => {
+  it("renders clean sum of best WPM using completed and aborted free logs, omitting coverage at >=95%", async () => {
     const base = Date.UTC(2026, 11, 28);
-    // 5 baseline runs at 50ms/char -> "should" bestSplitMs = 350ms, WPM = 240
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 20; i += 1) {
       await analysisStorage.saveLog(
-        makeFreeLog(i, base + i * 1000, { should: 50 }),
+        makeFreeLog(i, base + i * 1000, { should: 50 }, i % 2 === 1),
       );
     }
-    // Latest run has "should" at 56ms/char -> 392ms (+42ms vs 350ms)
-    await analysisStorage.saveLog(makeFreeLog(5, base + 6000, { should: 56 }));
 
     const { container } = render(() => (
       <ResultSumOfBest result={FAKE_RESULT} wordList={["should"]} />
@@ -97,15 +95,36 @@ describe("ResultSumOfBest", () => {
     await waitFor(() => {
       const el = container.querySelector('[data-ui-element="resultSumOfBest"]');
       expect(el).not.toBeNull();
-      expect(el?.textContent).toContain("sum of best 240 wpm");
-      expect(el?.textContent).toContain("should +42 ms");
+      expect(el?.textContent).toBe("sum of best 240 wpm");
     });
   });
 
-  it("renders nothing when insufficient clean splits exist", async () => {
-    await analysisStorage.saveLog(
-      makeFreeLog(0, Date.UTC(2026, 11, 28), { should: 50 }),
-    );
+  it("shows subtle coverage note when measuredWordCount is below 95% of wordList", async () => {
+    const base = Date.UTC(2026, 11, 28);
+    for (let i = 0; i < 20; i += 1) {
+      await analysisStorage.saveLog(
+        makeFreeLog(i, base + i * 1000, { should: 50 }),
+      );
+    }
+
+    const { container } = render(() => (
+      <ResultSumOfBest result={FAKE_RESULT} wordList={["should", "other"]} />
+    ));
+
+    await waitFor(() => {
+      const el = container.querySelector('[data-ui-element="resultSumOfBest"]');
+      expect(el).not.toBeNull();
+      expect(el?.textContent).toBe("sum of best 240 wpm (1/2 words)");
+    });
+  });
+
+  it("renders nothing when fewer than 20 clean splits exist", async () => {
+    const base = Date.UTC(2026, 11, 28);
+    for (let i = 0; i < 19; i += 1) {
+      await analysisStorage.saveLog(
+        makeFreeLog(i, base + i * 1000, { should: 50 }),
+      );
+    }
 
     const { container } = render(() => (
       <ResultSumOfBest result={FAKE_RESULT} wordList={["should"]} />

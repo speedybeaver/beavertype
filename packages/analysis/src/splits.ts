@@ -1,12 +1,10 @@
 import { align } from "./align";
-import { median, percentile, round1 } from "./math";
+import { median } from "./math";
 import type { RawLogV1_1 } from "./types";
 
-export const MIN_CLEAN_SPLITS = 5;
+export const MIN_CLEAN_SPLITS = 20;
 export const SPLIT_WINDOW_SIZE = 20;
-export const SPLIT_BEST_PERCENTILE = 0.2;
 export const MAX_CLEAN_SPLIT_MS = 3_000;
-export const MIN_COSTLIEST_WORD_GAP_MS = 10;
 
 const MS_PER_CHAR_TO_WPM = 12_000;
 
@@ -19,7 +17,7 @@ export type CleanWordSplit = {
 
 export type WordSplitStats = {
   word: string;
-  /** 20th percentile of the last 20 clean splits for this word (ms). */
+  /** Minimum of the last 20 clean splits for this word (ms). */
   bestSplitMs: number;
   /** Number of clean splits retained in the rolling window (<= 20). */
   sampleCount: number;
@@ -40,22 +38,14 @@ export type SumOfBestResult = {
   wordSplits: Map<string, WordSplitStats>;
 };
 
-export type CostliestWordResult = {
-  word: string;
-  /** Positive gap (runSplitMs - bestSplitMs) in ms. */
-  costMs: number;
-  runSplitMs: number;
-  bestSplitMs: number;
-};
-
 /**
- * Extracts clean, error-free word splits from a completed "free" log.
+ * Extracts clean, error-free word splits from a "free" log (completed or aborted).
  * Only words after word 0 with both a preceding clean space and trailing clean
  * space are included. Words with errors, backspaces, deletions, or split times
- * exceeding 3000 ms are skipped.
+ * exceeding 3000 ms are skipped. Logs with source "drill" or "cold_check" are ignored.
  */
 export function extractCleanWordSplits(log: RawLogV1_1): CleanWordSplit[] {
-  if (log.aborted || log.settings.source !== "free") {
+  if (log.settings.source !== "free") {
     return [];
   }
 
@@ -113,18 +103,19 @@ export function extractCleanWordSplits(log: RawLogV1_1): CleanWordSplit[] {
 
 /**
  * Computes Speedrun "Sum of Best" WPM and per-word best split stats from a
- * collection of logs. Only completed "free" logs are used.
+ * collection of logs. Includes clean completed words from both completed and
+ * aborted "free" logs; excludes "drill" and "cold_check" logs.
  *
- * Each word's bestSplitMs is the 20th percentile of its last 20 clean splits
- * (requiring >= MIN_CLEAN_SPLITS = 5). Words below that threshold fall back to
- * the user's median ms/char * (word.length + 1).
+ * Each word's bestSplitMs is the minimum (best) of its last 20 clean splits
+ * (requiring >= MIN_CLEAN_SPLITS = 20 so the fixed window has zero N-drift).
+ * Words below that threshold fall back to the user's median ms/char * (word.length + 1).
  */
 export function computeSumOfBest(
   logs: readonly RawLogV1_1[],
   wordList?: readonly string[],
 ): SumOfBestResult {
   const eligible = logs
-    .filter((log) => !log.aborted && log.settings.source === "free")
+    .filter((log) => log.settings.source === "free")
     .sort((a, b) => a.startedAt - b.startedAt);
 
   const historyByWord = new Map<string, number[]>();
@@ -148,11 +139,11 @@ export function computeSumOfBest(
   const wordSplits = new Map<string, WordSplitStats>();
   for (const [word, recent] of historyByWord) {
     if (recent.length < MIN_CLEAN_SPLITS) continue;
-    const p20 = percentile(recent, SPLIT_BEST_PERCENTILE);
-    if (p20 === null || p20 <= 0) continue;
+    const best = Math.min(...recent);
+    if (!Number.isFinite(best) || best <= 0) continue;
     wordSplits.set(word, {
       word,
-      bestSplitMs: p20,
+      bestSplitMs: best,
       sampleCount: recent.length,
       recentSplitsMs: recent,
     });
@@ -185,7 +176,7 @@ export function computeSumOfBest(
 
   const sumOfBestWpm =
     measuredWordCount > 0 && totalBestMs > 0 && totalChars > 0
-      ? round1(MS_PER_CHAR_TO_WPM / (totalBestMs / totalChars))
+      ? Math.round((MS_PER_CHAR_TO_WPM / (totalBestMs / totalChars)) * 10) / 10
       : null;
 
   return {
@@ -195,39 +186,4 @@ export function computeSumOfBest(
     medianMsPerChar,
     wordSplits,
   };
-}
-
-/**
- * Returns the single clean word in `log` with the largest positive gap above
- * its personal `bestSplitMs`, or null if no word exceeds 10 ms.
- */
-export function findCostliestWordInRun(
-  log: RawLogV1_1,
-  wordSplits: ReadonlyMap<string, WordSplitStats>,
-): CostliestWordResult | null {
-  if (log.aborted || log.settings.source !== "free" || wordSplits.size === 0) {
-    return null;
-  }
-
-  let worst: CostliestWordResult | null = null;
-  let worstGap = -Infinity;
-  for (const split of extractCleanWordSplits(log)) {
-    const stats = wordSplits.get(split.word);
-    if (stats === undefined) continue;
-
-    const gap = split.splitMs - stats.bestSplitMs;
-    if (gap <= MIN_COSTLIEST_WORD_GAP_MS) continue;
-
-    if (gap > worstGap) {
-      worstGap = gap;
-      worst = {
-        word: split.word,
-        costMs: round1(gap),
-        runSplitMs: round1(split.splitMs),
-        bestSplitMs: round1(stats.bestSplitMs),
-      };
-    }
-  }
-
-  return worst;
 }

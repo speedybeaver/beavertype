@@ -1,8 +1,4 @@
-import {
-  computeSumOfBest,
-  findCostliestWordInRun,
-  type CostliestWordResult,
-} from "@monkeytype/analysis";
+import { computeSumOfBest } from "@monkeytype/analysis";
 import { Language } from "@monkeytype/schemas/languages";
 import { createResource, JSXElement, Show } from "solid-js";
 
@@ -23,15 +19,14 @@ type SumOfBestView = {
   sumOfBestWpm: number;
   measuredWordCount: number;
   totalWordCount: number;
-  costliest: CostliestWordResult | null;
 };
 
-const MAX_LOGS_FOR_SPLITS = 200;
+const MAX_LOGS_FOR_SPLITS = 500;
+const FULL_COVERAGE_RATIO = 0.95;
 
 /**
- * Quiet, theme-matched single line showing Speedrun Sum of Best WPM and the
- * single costliest clean word in the just-finished run. Never blocks or delays
- * Tab and never steals focus.
+ * Quiet, theme-matched single line showing Speedrun Sum of Best WPM and subtle
+ * word coverage when below 95%. Never blocks or delays Tab and never steals focus.
  */
 export function ResultSumOfBest(props: ResultSumOfBestProps): JSXElement {
   const [summary] = createResource<
@@ -50,8 +45,9 @@ export function ResultSumOfBest(props: ResultSumOfBestProps): JSXElement {
       wordList: props.wordList,
     }),
     async ({ language, wordList: providedWordList }) => {
+      // Include both completed and aborted "free" logs so clean completed words
+      // from aborted runs contribute to Sum of Best coverage.
       const { logs } = await analysisStorage.listLogs({
-        filter: "completed",
         offset: 0,
         limit: MAX_LOGS_FOR_SPLITS,
       });
@@ -70,22 +66,18 @@ export function ResultSumOfBest(props: ResultSumOfBestProps): JSXElement {
       const sob = computeSumOfBest(logs, wordList);
       if (sob.sumOfBestWpm === null) return null;
 
-      const latestFreeLog =
-        logs.find((log) => !log.aborted && log.settings.source === "free") ??
-        null;
-      const costliest =
-        latestFreeLog !== null
-          ? findCostliestWordInRun(latestFreeLog, sob.wordSplits)
-          : null;
-
       return {
         sumOfBestWpm: Math.round(sob.sumOfBestWpm),
         measuredWordCount: sob.measuredWordCount,
         totalWordCount: sob.totalWordCount,
-        costliest,
       };
     },
   );
+
+  const showCoverage = (data: SumOfBestView): boolean =>
+    data.totalWordCount > 0 &&
+    data.measuredWordCount < data.totalWordCount &&
+    data.measuredWordCount / data.totalWordCount < FULL_COVERAGE_RATIO;
 
   return (
     <Show when={!getIsScreenshotting() ? summary() : null}>
@@ -97,14 +89,11 @@ export function ResultSumOfBest(props: ResultSumOfBestProps): JSXElement {
           <span>
             sum of best <span class="text-main">{data().sumOfBestWpm} wpm</span>
           </span>
-          <Show when={data().costliest}>
-            {(cost) => (
-              <span>
-                {" "}
-                &middot; <span class="text-main">{cost().word}</span> +
-                {Math.round(cost().costMs)} ms
-              </span>
-            )}
+          <Show when={showCoverage(data())}>
+            <span>
+              {" "}
+              ({data().measuredWordCount}/{data().totalWordCount} words)
+            </span>
           </Show>
         </div>
       )}
