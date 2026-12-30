@@ -20,19 +20,22 @@ const BATCH_KEY_SUFFIX_REGEX =
 
 const R2_DELETE_BATCH_SIZE = 1000;
 
-const ok = <T>(message: string, data: T): { message: string; data: T } => ({
+export const ok = <T>(
+  message: string,
+  data: T,
+): { message: string; data: T } => ({
   message,
   data,
 });
 
-function requireBlobs(c: AppContext): R2Bucket {
+export function requireBlobs(c: AppContext): R2Bucket {
   if (c.env.BLOBS === undefined) {
     throw new MonkeyError(503, "Keystroke log storage is not configured");
   }
   return c.env.BLOBS;
 }
 
-function userLogsPrefix(uid: string): string {
+export function userLogsPrefix(uid: string): string {
   return `logs/${uid}/`;
 }
 

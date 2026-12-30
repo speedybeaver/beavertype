@@ -55,6 +55,7 @@ export {
   accumulate,
   chunkKeyAt,
   collapseWindowedStats,
+  computeDoubleLetterFloorMs,
   computePauseCutoffMs,
   createEmptyStats,
   DEFAULT_DECAY_HALF_LIFE_WEEKS,
@@ -62,6 +63,7 @@ export {
   DEFAULT_PAUSE_CUTOFF_CEILING_MS,
   DEFAULT_PAUSE_CUTOFF_FLOOR_MS,
   DEFAULT_PAUSE_CUTOFF_MULTIPLE,
+  DOUBLE_LETTER_MIN_SAMPLES,
   isoWeekDiff,
   mergeStats,
   SLOW_BRIDGE_IKI_MULTIPLE,
@@ -88,6 +90,7 @@ export {
   COLLISION_MAX_KEY_DISTANCE,
   COLLISION_MAX_P_ROLL,
   COLLISION_MIN_FLIGHT_MS,
+  exhibitsRollover,
   FINGER_GRAPH_HIGH_CONFIDENCE_SAMPLES,
   FINGER_GRAPH_MIN_SAMPLES,
   PROVEN_ROLL_MIN_P_ROLL,
@@ -117,5 +120,7 @@ export {
   type SumOfBestResult,
   type WordSplitStats,
 } from "./splits";
+export * from "./fingerModel";
+export * from "./skillTrack";
 export { estimatePollingQuantum } from "./math";
 export * from "./adaptive";

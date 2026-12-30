@@ -172,6 +172,14 @@ Day-1 attribution (`attribute()`) requires **zero external priors, zero tokenizi
 4. Excess cost over the self-ceiling (`max(0, effectiveCostMs - ceilingMs)`) is weighted by transition frequency (goal wordlist frequency when supplied, else empirical frequency in the user's logs) and converted to **estimated WPM gain** and **ms/word saved**.
 5. Output splits **intra-word** vs **word-boundary** bottleneck share and attaches an explicit confidence indicator (`low` / `medium` / `high`) plus wide uncertainty bounds when sample counts are small — never hiding results after 3–5 tests.
 
+## Skill training engine (V2.0a)
+
+Pure functions; no UI uses them yet.
+
+- **Double-letter floor `F_0`** (`computeDoubleLetterFloorMs`): median release-to-press gap over same-key pairs (`ll`, `ee`), the fastest one finger can repeat. Same-key pairs stay out of the finger graph.
+- **Finger model `fm1.0`** (`buildPersonalFingerModel`): which finger hits which key, from timing alone. Pass 1 solves a joint map per hand (reach prior, rollovers, collisions near `F_0` + travel, user pins); pass 2 stores one-way alt-fingering (`E->D` rolls, `D->E` doesn't) as `contextOverrides` without touching the base map. Coaching copy may only name fingers when `canPrescribeAltFinger` allows it.
+- **Skill track** (`skillTrack.ts`): `queued → clean_lock → blend → consolidating → mastered`, and `mastered → slipping` when a gain fades. Mastery needs ≥ 2 days, ≥ 20 cold reps, a ≥ 10% (or ≥ 15 ms) drop against a shrunk baseline, **and** a drop larger than 2.5 standard errors. Without that last condition a static typist banks a median 0.5–4 WPM of pure luck; the shuffled-date null test in `v2-engine.spec.ts` keeps it at ≤ 0.5.
+
 ## Cloud sync endpoints (Phase 1b)
 
 All endpoints require Firebase Bearer authentication and are strictly scoped to the authenticated `uid` (no `align()` or `accumulate()` ever runs in the Worker):
@@ -181,6 +189,7 @@ All endpoints require Firebase Bearer authentication and are strictly scoped to 
 - `GET /keystroke-logs/batches/:month/:batchId` — Strictly validates `month` (`YYYY-MM`) and `batchId` (ULID) and streams the R2 object back (`Content-Encoding: gzip` when accepted, else decompressed JSON).
 - `DELETE /keystroke-logs` — Purges all objects under `logs/{uid}/` in paginated R2 delete batches (`purgeUserKeystrokeLogs`). Also invoked automatically on `users.delete` and `users.reset`.
 - `GET /keystroke-logs/goals` & `PUT /keystroke-logs/goals` — Reads/writes `logs/{uid}/goals.json` (max 50 goals, synced via last-write-wins on `updatedAt`).
+- `GET /analysis/training-state` & `PUT /analysis/training-state` — Reads/writes `logs/{uid}/training-state.json` (`{ updatedAt, state: TrainingStateV2 }`, ≤ 256 KB, same last-write-wins sync; local cache `beavertype:trainingState:v2`).
 
 ## Future phases (draft)
 

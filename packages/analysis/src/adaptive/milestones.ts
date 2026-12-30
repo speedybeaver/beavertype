@@ -39,8 +39,8 @@ const isEarned = (b: { confidence?: string; rawN: number }): boolean =>
   b.confidence !== "low" && b.rawN >= MILESTONE_MIN_BASELINE_RAW_N;
 
 /** Goal-WPM worth of saving `savedMsPerChar` at the user's current trimmedWpm. */
-function realizedWpmGain(
-  diagnostics: OverallDiagnostics,
+export function realizedWpmGain(
+  diagnostics: Pick<OverallDiagnostics, "trimmedWpm">,
   savedMsPerChar: number,
 ): number {
   const wpm = diagnostics.trimmedWpm;

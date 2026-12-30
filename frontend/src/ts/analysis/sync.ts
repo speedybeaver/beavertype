@@ -1,7 +1,7 @@
 import type { RawLogV1_1 } from "@monkeytype/analysis";
+import type { TrainingStatePayload } from "@monkeytype/contracts/analysis";
 import type {
   DeleteKeystrokeLogsResponse,
-  GetKeystrokeLogGoalsResponse,
   KeystrokeLogBatchMeta,
   KeystrokeLogGoalsPayload,
   ListKeystrokeLogBatchesResponse,
@@ -23,6 +23,11 @@ import {
   type AnalysisStorage,
   type StoredLogRecord,
 } from "./storage";
+import {
+  applySyncedTrainingState,
+  getTrainingStateSyncPayload,
+  subscribeTrainingStateChanged,
+} from "./trainingState";
 import { generateUlid } from "./ulid";
 import {
   isAccessSessionExpiredResponse,
@@ -80,6 +85,12 @@ export type CloudSyncGoalsAdapter = {
   applyRemote: (payload: KeystrokeLogGoalsPayload) => void;
 };
 
+export type CloudSyncTrainingStateAdapter = {
+  /** null = nothing local worth pushing for this account. */
+  getLocal: (uid: string) => TrainingStatePayload | null;
+  applyRemote: (uid: string, payload: TrainingStatePayload) => void;
+};
+
 export type CloudSyncDeps = {
   storage: AnalysisStorage;
   getUid: () => string | null;
@@ -90,6 +101,7 @@ export type CloudSyncDeps = {
   compressionStreamCtor?: typeof CompressionStream | null;
   nowMs?: () => number;
   goals?: CloudSyncGoalsAdapter;
+  trainingState?: CloudSyncTrainingStateAdapter;
   autoFlushThreshold?: number;
   autoFlushDebounceMs?: number;
   goalsPushDebounceMs?: number;
@@ -103,6 +115,7 @@ export type CloudSyncManager = {
   handleAuthChange(uid: string | null): Promise<void>;
   notifyLogSaved(): Promise<void>;
   notifyGoalsChanged(): void;
+  notifyTrainingStateChanged(): void;
   flushPending(options?: { keepalive?: boolean }): Promise<FlushResult>;
   flushForPageHide(): Promise<FlushResult>;
   syncDown(): Promise<SyncDownResult>;
@@ -205,6 +218,11 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     getLocal: getGoalsSyncPayload,
     applyRemote: applySyncedGoals,
   };
+  const trainingStateAdapter: CloudSyncTrainingStateAdapter =
+    deps.trainingState ?? {
+      getLocal: getTrainingStateSyncPayload,
+      applyRemote: applySyncedTrainingState,
+    };
   const autoFlushThreshold =
     deps.autoFlushThreshold ?? AUTO_FLUSH_LOG_THRESHOLD;
   const autoFlushDebounceMs =
@@ -218,6 +236,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let goalsTimer: ReturnType<typeof setTimeout> | null = null;
+  let trainingStateTimer: ReturnType<typeof setTimeout> | null = null;
   let retryAttempts = 0;
   let flushInFlight: Promise<FlushResult> | null = null;
   let syncDownInFlight: Promise<SyncDownResult> | null = null;
@@ -243,6 +262,10 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     if (goalsTimer !== null) {
       clearTimeout(goalsTimer);
       goalsTimer = null;
+    }
+    if (trainingStateTimer !== null) {
+      clearTimeout(trainingStateTimer);
+      trainingStateTimer = null;
     }
   }
 
@@ -525,58 +548,82 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     return flushPending({ keepalive: true });
   }
 
-  async function syncGoals(
-    uid: string,
+  /** One JSON document per account, synced last-write-wins on `updatedAt`. */
+  type SyncedDocument<T extends { updatedAt: number }> = {
+    path: string;
+    /** null = nothing local worth pushing. */
+    getLocal: (uid: string) => T | null;
+    applyRemote: (uid: string, payload: T) => void;
+  };
+
+  const goalsDocument: SyncedDocument<KeystrokeLogGoalsPayload> = {
+    path: "/keystroke-logs/goals",
+    getLocal: () => goalsAdapter.getLocal(),
+    applyRemote: (_uid, payload) => goalsAdapter.applyRemote(payload),
+  };
+  const trainingStateDocument: SyncedDocument<TrainingStatePayload> = {
+    path: "/analysis/training-state",
+    ...trainingStateAdapter,
+  };
+
+  async function requestDocument(
+    path: string,
     token: string,
-  ): Promise<{ sessionExpired: boolean }> {
+    body?: unknown,
+  ): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
       "X-Client-Version": clientVersion,
     };
-
-    const getRes = await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
-      method: "GET",
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    return fetchFn(`${backendUrl}${path}`, {
+      method: body === undefined ? "GET" : "PUT",
       headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "include",
       redirect: "manual",
     });
+  }
+
+  async function syncDocument<T extends { updatedAt: number }>(
+    doc: SyncedDocument<T>,
+    uid: string,
+    token: string,
+  ): Promise<{ sessionExpired: boolean }> {
+    const getRes = await requestDocument(doc.path, token);
     if (isAccessSessionExpiredResponse(getRes)) {
       markSessionExpired();
       return { sessionExpired: true };
     }
     if (!getRes.ok || getUid() !== uid) return { sessionExpired: false };
 
-    const getBody = (await getRes
-      .json()
-      .catch(() => null)) as GetKeystrokeLogGoalsResponse | null;
+    const getBody = (await getRes.json().catch(() => null)) as {
+      data: T | null;
+    } | null;
+    if (getUid() !== uid) return { sessionExpired: false };
     const remote = getBody?.data ?? null;
-    const local = goalsAdapter.getLocal();
+    const local = doc.getLocal(uid);
 
     if (remote !== null) {
-      if (local.updatedAt === 0 || remote.updatedAt > local.updatedAt) {
-        goalsAdapter.applyRemote(remote);
+      if (
+        local === null ||
+        local.updatedAt === 0 ||
+        remote.updatedAt > local.updatedAt
+      ) {
+        doc.applyRemote(uid, remote);
         return { sessionExpired: false };
       }
       if (local.updatedAt === remote.updatedAt) {
         return { sessionExpired: false };
       }
     }
+    if (local === null) return { sessionExpired: false };
 
-    // Cloud has no goals yet, or local goals are strictly newer -> push local.
-    const payloadToPush: KeystrokeLogGoalsPayload = {
+    // Cloud has nothing yet, or local is strictly newer -> push local.
+    const putRes = await requestDocument(doc.path, token, {
       ...local,
       updatedAt: local.updatedAt > 0 ? local.updatedAt : nowMs(),
-    };
-    const putRes = await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
-      method: "PUT",
-      headers: {
-        ...headers,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payloadToPush),
-      credentials: "include",
-      redirect: "manual",
     });
     if (isAccessSessionExpiredResponse(putRes)) {
       markSessionExpired();
@@ -585,29 +632,20 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     return { sessionExpired: false };
   }
 
-  async function pushGoalsOnly(): Promise<void> {
+  async function pushDocument<T extends { updatedAt: number }>(
+    doc: SyncedDocument<T>,
+  ): Promise<void> {
     const uid = getUid();
     if (uid === null || disposed || sessionExpired) return;
     const token = await resolveToken();
     if (token === null || getUid() !== uid) return;
 
-    const local = goalsAdapter.getLocal();
-    const payloadToPush: KeystrokeLogGoalsPayload = {
-      ...local,
-      updatedAt: local.updatedAt > 0 ? local.updatedAt : nowMs(),
-    };
+    const local = doc.getLocal(uid);
+    if (local === null) return;
     try {
-      const response = await fetchFn(`${backendUrl}/keystroke-logs/goals`, {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "X-Client-Version": clientVersion,
-        },
-        body: JSON.stringify(payloadToPush),
-        credentials: "include",
-        redirect: "manual",
+      const response = await requestDocument(doc.path, token, {
+        ...local,
+        updatedAt: local.updatedAt > 0 ? local.updatedAt : nowMs(),
       });
       if (isAccessSessionExpiredResponse(response)) {
         markSessionExpired();
@@ -617,7 +655,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         });
       }
     } catch {
-      // Best-effort; next syncDown/syncNow reconciles goals via updatedAt.
+      // Best-effort; next syncDown/syncNow reconciles via updatedAt.
     }
   }
 
@@ -763,8 +801,11 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
         }
 
         if (!hadError && getUid() === uid && !disposed) {
-          const goalsResult = await syncGoals(uid, token);
-          if (goalsResult.sessionExpired) {
+          let result = await syncDocument(goalsDocument, uid, token);
+          if (!result.sessionExpired && getUid() === uid) {
+            result = await syncDocument(trainingStateDocument, uid, token);
+          }
+          if (result.sessionExpired) {
             hadError = true;
             errorMessage = SYNC_SESSION_EXPIRED_MESSAGE;
           } else {
@@ -869,7 +910,18 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     }
     goalsTimer = setTimeout(() => {
       goalsTimer = null;
-      void pushGoalsOnly();
+      void pushDocument(goalsDocument);
+    }, goalsPushDebounceMs);
+  }
+
+  function notifyTrainingStateChanged(): void {
+    if (getUid() === null || disposed || sessionExpired) return;
+    if (trainingStateTimer !== null) {
+      clearTimeout(trainingStateTimer);
+    }
+    trainingStateTimer = setTimeout(() => {
+      trainingStateTimer = null;
+      void pushDocument(trainingStateDocument);
     }, goalsPushDebounceMs);
   }
 
@@ -1006,6 +1058,7 @@ export function createCloudSyncManager(deps: CloudSyncDeps): CloudSyncManager {
     handleAuthChange,
     notifyLogSaved,
     notifyGoalsChanged,
+    notifyTrainingStateChanged,
     flushPending,
     flushForPageHide,
     syncDown,
@@ -1039,7 +1092,7 @@ let cloudSyncInitialized = false;
  * Installs app-wide cloud sync hooks once at boot:
  * - Reacts to auth sign-in/sign-out (zero network calls while signed out)
  * - Flushes pending logs on capture threshold / debounce / pagehide / visibilitychange
- * - Debounces synced goal updates
+ * - Debounces synced goal and training state updates
  */
 export function initCloudSync(): void {
   if (cloudSyncInitialized) return;
@@ -1051,6 +1104,9 @@ export function initCloudSync(): void {
 
   subscribeGoalsChanged(() => {
     cloudSync.notifyGoalsChanged();
+  });
+  subscribeTrainingStateChanged(() => {
+    cloudSync.notifyTrainingStateChanged();
   });
 
   createRoot(() => {
