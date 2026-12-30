@@ -160,7 +160,7 @@ describe("Draft 2 stats: directed codePairs, codeToKey, unrecoveredErrs", () => 
   });
 
   it("exports a bumped STATS_SCHEMA_VERSION", () => {
-    expect(STATS_SCHEMA_VERSION).toBe(2);
+    expect(STATS_SCHEMA_VERSION).toBe(3);
   });
 });
 

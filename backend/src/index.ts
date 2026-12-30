@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { drizzle } from "drizzle-orm/d1";
 import {
@@ -6,6 +7,7 @@ import {
   COMPATIBILITY_CHECK,
   COMPATIBILITY_CHECK_HEADER,
 } from "@monkeytype/contracts";
+import { MAX_TRAINING_STATE_BYTES } from "@monkeytype/contracts/analysis";
 import * as schema from "./db/schema";
 import { CONFIGURATION } from "./configuration";
 import type { AppEnv, Bindings } from "./env";
@@ -28,6 +30,7 @@ import {
   keystrokeLogs,
   registerKeystrokeLogStreamRoutes,
 } from "./routes/keystroke-logs";
+import { analysis } from "./routes/analysis";
 
 export const app = new Hono<AppEnv>();
 
@@ -64,6 +67,16 @@ mount(app, contract.configuration, configuration);
 mount(app, contract.dev, dev);
 mount(app, contract.keystrokeLogs, keystrokeLogs);
 registerKeystrokeLogStreamRoutes(app);
+app.use(
+  "/analysis/training-state",
+  bodyLimit({
+    maxSize: MAX_TRAINING_STATE_BYTES,
+    onError: () => {
+      throw new MonkeyError(413, "Training state is too large");
+    },
+  }),
+);
+mount(app, contract.analysis, analysis);
 
 app.notFound((c) =>
   c.json({ message: "Unknown request URL", data: null }, 404),

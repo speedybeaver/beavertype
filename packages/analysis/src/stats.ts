@@ -17,14 +17,16 @@ import {
   estimatePollingQuantumFromHits,
   POLLING_QUANTUM_CANDIDATES,
   recordPollingSample,
+  round2,
 } from "./math";
 import { formatTransitionChar } from "./align";
 
 /**
  * Bump when accumulate() gains fields: caches built with an older version should
  * be re-accumulated from raw logs. 2 = Draft 2 (codePairs, codeToKey, chunks, unrecoveredErrs).
+ * 3 = V2.0a (same-key codePairs, for the double-letter flight floor).
  */
-export const STATS_SCHEMA_VERSION = 2;
+export const STATS_SCHEMA_VERSION = 3;
 /** Omission bridge IKI at/above this multiple of the log median IKI counts as a light-tap skip. */
 export const SLOW_BRIDGE_IKI_MULTIPLE = 1.65;
 
@@ -392,8 +394,9 @@ function accumulateSingleLog(
     // for impossible same-key / SFB transitions.
     if (ks.error === null && prevClean) {
       // Directed physical pair (D->E and E->D are distinct: alt-fingering is directional).
+      // Same-key pairs (L->L) are kept for the double-letter flight floor.
       let pair: CodePairBucketStats | undefined;
-      if (ks.prevCode !== null && ks.prevCode !== ks.code) {
+      if (ks.prevCode !== null) {
         const pairKey = `${ks.prevCode}->${ks.code}`;
         pair = codePairs[pairKey] ??= {
           n: 0,
@@ -688,4 +691,40 @@ export function collapseWindowedStats(
     codeToKey,
     chunks,
   };
+}
+
+/** Same-key pairs need this many flight samples to inform the double-letter floor. */
+export const DOUBLE_LETTER_MIN_SAMPLES = 5;
+
+/**
+ * F_0: the user's release-to-press floor when one finger repeats one key
+ * ("ll", "ee"), i.e. switch release latency plus finger lift with zero travel.
+ * Sample-weighted median over same-key pairs' mean positive gaps, or null when
+ * no same-key pair has enough samples.
+ */
+export function computeDoubleLetterFloorMs(
+  codePairs: Readonly<Record<string, CodePairBucketStats>>,
+): number | null {
+  const gaps: { ms: number; n: number }[] = [];
+  let totalN = 0;
+  for (const [key, pair] of Object.entries(codePairs)) {
+    const [from, to] = key.split("->");
+    if (from !== to || pair.flightN < DOUBLE_LETTER_MIN_SAMPLES) continue;
+    const ms = pair.sumFlightMs / pair.flightN;
+    if (ms <= 0) continue;
+    gaps.push({ ms, n: pair.flightN });
+    totalN += pair.flightN;
+  }
+  gaps.sort((a, b) => a.ms - b.ms);
+  let seen = 0;
+  for (const [i, gap] of gaps.entries()) {
+    seen += gap.n;
+    const next = gaps[i + 1];
+    // exact half split: average the two middle gaps, like an even-length median
+    if (seen === totalN / 2 && next !== undefined) {
+      return round2((gap.ms + next.ms) / 2);
+    }
+    if (seen > totalN / 2) return round2(gap.ms);
+  }
+  return null;
 }

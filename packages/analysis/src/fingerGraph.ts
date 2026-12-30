@@ -67,7 +67,7 @@ type Edge = {
   meanFlightMs: number | null;
 };
 
-function parsePairKey(key: string): [string, string] | null {
+export function parsePairKey(key: string): [string, string] | null {
   const i = key.indexOf("->");
   if (i <= 0 || i + 2 >= key.length) return null;
   return [key.slice(0, i), key.slice(i + 2)];
@@ -101,6 +101,29 @@ const rawRatio = (p: CodePairBucketStats): number =>
   p.rolloverN > 0 ? p.rolloverCount / p.rolloverN : 0;
 
 /**
+ * Typists who don't overlap keys have no rollover separation, so near-zero
+ * rollover can't distinguish fingers (guard matching attribute.ts). Same-key
+ * pairs are ignored: they can never roll.
+ */
+export function exhibitsRollover(
+  codePairs: Readonly<Record<string, CodePairBucketStats>>,
+): boolean {
+  let count = 0;
+  let n = 0;
+  let maxPairRatio = 0;
+  for (const [key, pair] of Object.entries(codePairs)) {
+    const codes = parsePairKey(key);
+    if (codes === null || codes[0] === codes[1]) continue;
+    count += pair.rolloverCount;
+    n += pair.rolloverN;
+    if (pair.rolloverN >= FINGER_GRAPH_MIN_SAMPLES) {
+      maxPairRatio = Math.max(maxPairRatio, rawRatio(pair));
+    }
+  }
+  return (n > 0 && count / n >= 0.15) || maxPairRatio >= 0.3;
+}
+
+/**
  * Empirical finger-clique graph from directed physical key pairs.
  *
  * A directed collision A->B is a near-adjacent pair the user almost never
@@ -118,23 +141,13 @@ export function buildEmpiricalFingerGraph(
   let totalN = 0;
   let totalFlight = 0;
   let totalFlightN = 0;
-  let totalRolloverCount = 0;
-  let totalRolloverN = 0;
-  let maxPairRolloverRatio = 0;
   for (const [key, pair] of Object.entries(codePairs)) {
     const codes = parsePairKey(key);
-    if (codes === null) continue;
+    // same-key pairs (ll, ee) are one finger by definition: they'd only skew the reference flight
+    if (codes === null || codes[0] === codes[1]) continue;
     totalN += pair.n;
     totalFlight += pair.sumFlightMs;
     totalFlightN += pair.flightN;
-    totalRolloverCount += pair.rolloverCount;
-    totalRolloverN += pair.rolloverN;
-    if (pair.rolloverN >= FINGER_GRAPH_MIN_SAMPLES) {
-      const ratio = pair.rolloverCount / pair.rolloverN;
-      if (ratio > maxPairRolloverRatio) {
-        maxPairRolloverRatio = ratio;
-      }
-    }
     edges.set(key, {
       from: codes[0],
       to: codes[1],
@@ -144,14 +157,7 @@ export function buildEmpiricalFingerGraph(
     });
   }
 
-  // Guard matching attribute.ts: typists who don't overlap keys have no
-  // rollover separation, so near-zero rollover can't distinguish finger cliques.
-  const overallRolloverRatio =
-    totalRolloverN > 0 ? totalRolloverCount / totalRolloverN : null;
-  const userExhibitsRollover =
-    (overallRolloverRatio !== null && overallRolloverRatio >= 0.15) ||
-    maxPairRolloverRatio >= 0.3;
-  if (!userExhibitsRollover) {
+  if (!exhibitsRollover(codePairs)) {
     return {
       collisions: [],
       cliques: [],

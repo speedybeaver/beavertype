@@ -349,6 +349,16 @@ export const limits = {
     window: "hour",
     max: 300,
   },
+
+  analysisTrainingStateGet: {
+    window: "hour",
+    max: 300,
+  },
+
+  analysisTrainingStatePut: {
+    window: "hour",
+    max: 300,
+  },
 } satisfies Record<string, RateLimitOptions>;
 
 export type RateLimiterId = keyof typeof limits;

@@ -112,7 +112,7 @@ describe("keystroke-logs R2 sync routes", () => {
       env,
     );
     expect(uploadGz.status).toBe(200);
-    const uploadGzJson = (await uploadGz.json()) as {
+    const uploadGzJson = await uploadGz.json<{
       data: {
         batchId: string;
         month: string;
@@ -120,7 +120,7 @@ describe("keystroke-logs R2 sync routes", () => {
         size: number;
         uploadedAt: number;
       };
-    };
+    }>();
     expect(uploadGzJson.data).toMatchObject({
       batchId: batchId1,
       month: "2026-12",

@@ -22,8 +22,10 @@ const MAX_HIGHLIGHTED_COLLISIONS = 3;
 export function hasEnoughFingerGraphSamples(
   codePairs: Readonly<Record<string, CodePairBucketStats>>,
 ): boolean {
-  for (const pair of Object.values(codePairs)) {
+  for (const [key, pair] of Object.entries(codePairs)) {
+    const [from, to] = key.split("->");
     if (
+      from !== to &&
       pair.rolloverN >= FINGER_GRAPH_MIN_SAMPLES &&
       pair.flightN >= FINGER_GRAPH_MIN_SAMPLES
     ) {
