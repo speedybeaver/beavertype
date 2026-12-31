@@ -27,6 +27,12 @@ import { showLoaderBar, hideLoaderBar } from "../states/loader-bar";
 import { LanguageObject } from "@monkeytype/schemas/languages";
 import { getCurrentQuote, isRepeated, setCurrentQuote } from "../states/test";
 import { adaptiveEngine } from "../analysis/adaptive";
+import {
+  getTrainWordLimit,
+  isTestMode,
+  isTrainMode,
+  pickNextTrainWord,
+} from "../analysis/trainSession";
 import * as TestWords from "./engine/test-words";
 
 //pin implementation
@@ -339,6 +345,11 @@ function applyLazyModeToWord(word: string, language: LanguageObject): string {
 }
 
 export function getLimit(): number {
+  const trainLimit = getTrainWordLimit();
+  if (trainLimit !== null) {
+    return trainLimit;
+  }
+
   if (getTestSettings().mode === "zen") {
     return 0;
   }
@@ -758,11 +769,17 @@ export async function getNextWord(
   }
 
   const wordset = currentWordset;
-  const useAdaptivePicker =
-    adaptiveEngine.hasActivePicker() &&
+  const allowTargetedWords =
+    !isTestMode() &&
     (getTestSettings().mode === "words" || getTestSettings().mode === "time") &&
     !isRepeated();
+  const useAdaptivePicker =
+    allowTargetedWords && adaptiveEngine.hasActivePicker();
   const drawBaseWord = (): string => {
+    if (allowTargetedWords && isTrainMode()) {
+      const trainWord = pickNextTrainWord(() => wordset.randomWord());
+      if (trainWord !== null) return trainWord;
+    }
     if (useAdaptivePicker) {
       const picked = adaptiveEngine.nextWord();
       if (picked !== null) return picked;
