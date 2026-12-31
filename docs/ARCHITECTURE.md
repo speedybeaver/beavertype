@@ -183,7 +183,7 @@ Pure functions in `@monkeytype/analysis`. The Train loop on the test page (`anal
 ## Skill Map and 3D hands (V2.0c)
 
 - **Skill Map** (`/analysis`, `components/pages/analysis`): speed, skill track and finger map; everything else sits in a closed "Raw telemetry" drawer that mounts only when opened. Test speed counts untargeted runs only (`source: "free"`, not adaptive). Control junctions are never shown, or the comparison would stop being blind. "Train this" (`startTraining`) puts the skill first in `byGoal[goalKey].skills` as `clean_lock`, then restarts the Train session on that goal.
-- **3D hands** (`components/hands`): `QuestHandCanvas` is the only entry point and imports no three.js; everything that does loads behind it, in the `vendor-three` chunk. Without WebGL2 or with reduced motion it renders `fallback`. One renderer is shared and paused while `active` is false. `handIk.ts` is the pose maths, in metres on `ANSI_KEY_GEOMETRY`. Tune it on the unlinked `/dev/hands` page. Meshes: MIT `generic-hand` in `static/assets/hands`.
+- **3D hands** (`components/hands`): `QuestHandCanvas` is the only entry point and imports no three.js; everything that does loads behind it, in the `vendor-three` chunk. Without WebGL2 or with reduced motion it renders `fallback`. One renderer is shared and paused while `active` is false. `handIk.ts` is the pose maths, in metres on `ANSI_KEY_GEOMETRY`. The test page shows them above the Clean Lock timing strip (`TrainPreview`), one canvas kept across runs. Tune it on the unlinked `/dev/hands` page. Meshes: MIT `generic-hand` in `static/assets/hands`.
 
 ## Cloud sync endpoints (Phase 1b)
 
