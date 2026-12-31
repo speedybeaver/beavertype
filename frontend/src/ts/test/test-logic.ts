@@ -111,6 +111,13 @@ import {
   type CaptureRunMeta,
 } from "../analysis/capture";
 import { adaptiveEngine } from "../analysis/adaptive";
+import {
+  collapsePreview,
+  getActiveLogSource,
+  isTrainRun,
+  onTrainRunCompleted,
+  resetPreviewForNewRun,
+} from "../analysis/trainSession";
 
 let slowTimerNotificationIds: number[] = [];
 let lastFinishedLogId: string | null = null;
@@ -151,7 +158,7 @@ function buildCaptureMeta(
       blindMode: getConfig.blindMode,
       lazyMode: settings.lazyMode,
       layout: getConfig.layout,
-      source: "free",
+      source: getActiveLogSource(),
     },
     target: buildTargetText(TestWords.words.get(), getActiveWordIndex(), {
       isFixedComplete,
@@ -166,6 +173,7 @@ export function startTest(now: number): boolean {
   if (!canStartTest()) return false;
 
   Engine.start();
+  collapsePreview();
   for (const id of slowTimerNotificationIds) {
     removeNotification(id, "clear");
   }
@@ -202,6 +210,7 @@ function recordIncompleteTest(): void {
 }
 
 function resetTestState(): void {
+  resetPreviewForNewRun();
   keystrokeCapture.resetActiveRun();
   Engine.reset();
   resetModifierState();
@@ -656,6 +665,7 @@ export function finish(end: TestEnd = { type: "completed" }): void {
     adaptiveEngine.recordAborted(lastFinishedLogId);
   } else {
     adaptiveEngine.recordCompleted(lastFinishedLogId);
+    onTrainRunCompleted();
   }
   // a repeated quote counts
   if (isRepeated() && getTestSettings().mode === "quote") {
@@ -712,7 +722,7 @@ function onResult({
   } else if (check !== "ok") {
     showNoticeNotification(`Test invalid - ${invalidMessages[check]}`);
   }
-  let dontSave = malformed || check !== "ok";
+  let dontSave = malformed || check !== "ok" || isTrainRun();
   const invalid = check !== "ok" && check !== "failed";
 
   const completedEvent = structuredClone(ce) as CompletedEvent;

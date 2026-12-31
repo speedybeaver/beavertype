@@ -15,6 +15,11 @@ import {
   ensureCaptureWindowListeners,
   keystrokeCapture,
 } from "../../../analysis/capture";
+import {
+  getTrainPhase,
+  initTrainSession,
+  isTrainMode,
+} from "../../../analysis/trainSession";
 import { getConfig } from "../../../config/store";
 import * as MonkeyPower from "../../../elements/monkey-power";
 import { blurInputElement } from "../../../input/input-element";
@@ -78,6 +83,8 @@ import { TestResult } from "./result/TestResult";
 import { TestConfig } from "./TestConfig";
 import { TestInitFailed } from "./TestInitFailed";
 import { TestKeymap } from "./TestKeymap";
+import { DidVsShouldPreview } from "./train/DidVsShouldPreview";
+import { TrainRibbon } from "./train/TrainRibbon";
 import { Words, wordsModeClasses } from "./Words";
 import { WordsInput } from "./WordsInput";
 
@@ -109,6 +116,7 @@ export function TestPage(): JSXElement {
     markTestPageMounted(signal);
     listenForModifierKeys(signal);
     ensureCaptureWindowListeners();
+    initTrainSession();
     if (adaptiveEngine.isEnabled()) {
       void adaptiveEngine.refreshDiagnosticsForContext({
         mode: getConfig.mode,
@@ -410,6 +418,12 @@ export function TestPage(): JSXElement {
         </div>
         <div class="full-width">
           <LiveStatsMini />
+        </div>
+        <div>
+          <TrainRibbon />
+          <Show when={isTrainMode() && getTrainPhase() === "clean_lock"}>
+            <DidVsShouldPreview />
+          </Show>
         </div>
         <div
           id="wordsWrapper"

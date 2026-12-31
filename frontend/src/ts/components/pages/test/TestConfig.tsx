@@ -1,6 +1,7 @@
 import { areUnsortedArraysEqual } from "@monkeytype/util/arrays";
 import { ComponentProps, For, JSXElement, Show } from "solid-js";
 
+import { getLandingMode, setLandingMode } from "../../../analysis/trainSession";
 import { isAuthenticated } from "../../../auth/state";
 import { configMetadata } from "../../../config/metadata";
 import { setConfig, setQuoteLengthAll } from "../../../config/setters";
@@ -41,7 +42,10 @@ export function TestConfig(): JSXElement {
         )}
         data-ui-element="testConfig"
       >
-        <PuncAndNum />
+        <div class="mr-(--card-gap) flex items-center gap-(--card-gap) place-self-end">
+          <TrainTestToggle />
+          <PuncAndNum />
+        </div>
         <Mode />
         <Mode2 />
       </div>
@@ -86,15 +90,42 @@ function TCButton(props: {
   );
 }
 
+function TrainTestToggle(): JSXElement {
+  return (
+    <div
+      class={cn("flex items-center", cardClass)}
+      data-ui-element="trainTestToggle"
+      role="group"
+      aria-label="Training mode"
+    >
+      <TCButton
+        text="train"
+        active={getLandingMode() === "train"}
+        onClick={() => {
+          setLandingMode("train");
+          void restartTest();
+        }}
+      />
+      <TCButton
+        text="test"
+        active={getLandingMode() === "test"}
+        onClick={() => {
+          setLandingMode("test");
+          void restartTest();
+        }}
+      />
+    </div>
+  );
+}
+
 function PuncAndNum(): JSXElement {
   const buttons = ["punctuation", "numbers"] as const;
 
   return (
     <Anime
-      class="mr-(--card-gap) w-max place-self-end"
+      class="w-max"
       animation={{
         opacity: getConfig.mode === "zen" ? 0 : 1,
-        // marginRight: getConfig.mode === "zen" ? "0" : "var(--card-gap)",
         duration: durationMs,
       }}
     >

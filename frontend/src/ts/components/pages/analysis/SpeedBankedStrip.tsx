@@ -1,8 +1,16 @@
+import { SPACE_TOKEN } from "@monkeytype/analysis";
 import { For, JSXElement, Show } from "solid-js";
 
 import { adaptiveEngine } from "../../../analysis/adaptive";
 import { Fa } from "../../common/Fa";
-import { formatPatternKeys } from "../test/result/MilestoneCelebrationModal";
+
+/** "er" → "E → R", "␣w" → "␣ → W", "ver" → "V E R". */
+function formatPatternKeys(transition: string): string {
+  const keys = transition
+    .split("")
+    .map((c) => (c === " " || c === SPACE_TOKEN ? "␣" : c.toUpperCase()));
+  return keys.join(keys.length === 2 ? " → " : " ");
+}
 
 const pct = (r: number): string => `${(r * 100).toFixed(1)}%`;
 
