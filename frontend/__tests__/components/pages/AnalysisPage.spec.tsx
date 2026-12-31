@@ -54,6 +54,10 @@ function makeLogWithError(): RawLogV1_1 {
   };
 }
 
+async function openRawTelemetry(): Promise<void> {
+  fireEvent.click(await screen.findByText(/^Raw telemetry/));
+}
+
 describe("AnalysisPage", () => {
   beforeEach(async () => {
     vi.spyOn(JSONData, "getLanguage").mockResolvedValue({
@@ -72,16 +76,16 @@ describe("AnalysisPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders overall diagnostics, bottlenecks, and clickable raw trace inspector", async () => {
+  it("keeps the bottlenecks and raw trace inspector in the telemetry drawer", async () => {
     const log = makeLogWithError();
     await analysisStorage.saveLog(log);
 
     const { container } = render(() => <AnalysisPage />);
     // Switch to All logs so the untagged sample log is shown
     setActiveGoalId(null);
+    await openRawTelemetry();
 
     await waitFor(() => {
-      expect(screen.getByText("Overall Diagnostics")).toBeInTheDocument();
       expect(screen.getByText("Top Bottlenecks")).toBeInTheDocument();
       expect(
         screen.getByText("Raw Keystroke Trace Inspector"),
@@ -126,6 +130,7 @@ describe("AnalysisPage", () => {
 
     const { container } = render(() => <AnalysisPage />);
     setActiveGoalId(null);
+    await openRawTelemetry();
 
     await waitFor(() => {
       expect(screen.getByText("Empirical Hand Map")).toBeInTheDocument();
@@ -162,6 +167,7 @@ describe("AnalysisPage", () => {
 
     const { container } = render(() => <AnalysisPage />);
     setActiveGoalId(null);
+    await openRawTelemetry();
 
     await waitFor(() => {
       expect(screen.getByText("Adaptive Engine")).toBeInTheDocument();

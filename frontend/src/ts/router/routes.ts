@@ -67,7 +67,8 @@ export type PageName =
   | "404"
   | "accountSettings"
   | "leaderboards"
-  | "eventLogViewer";
+  | "eventLogViewer"
+  | "devHands";
 
 declare module "@tanstack/solid-router" {
   // oxlint-disable-next-line typescript/consistent-type-definitions -- module augmentation needs an interface
@@ -395,6 +396,21 @@ const eventLogViewer = createRoute({
   },
 });
 
+// Calibration page for the 3D hands. Unlinked but kept in production builds:
+// lazy, so it costs nothing until opened.
+const HandsHarnessPage = lazy(async () =>
+  import("../components/pages/dev/HandsHarnessPage").then((m) => ({
+    default: m.HandsHarnessPage,
+  })),
+);
+
+const devHands = createRoute({
+  getParentRoute: () => userDataRoute,
+  path: "/dev/hands",
+  staticData: { page: "devHands" },
+  component: createRouterPage(HandsHarnessPage),
+});
+
 export const routeTree = root.addChildren([
   userDataRoute.addChildren([
     test,
@@ -408,5 +424,6 @@ export const routeTree = root.addChildren([
     profileSearch,
     profile,
     eventLogViewer,
+    devHands,
   ]),
 ]);

@@ -249,6 +249,11 @@ function getBuildOptions({
               test: /src\/ts\/utils\//,
             },
             {
+              // only the lazy 3D hands use it: "vendor" is in the entry
+              name: "vendor-three",
+              test: /node_modules\/three\//,
+            },
+            {
               name: "vendor",
               test: /node_modules\//,
             },
