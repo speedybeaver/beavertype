@@ -67,6 +67,13 @@ export type AnsiKeyboardSvgProps = {
   activeKeys?: ReadonlyMap<string, ActiveKeyState>;
   visitedKeys?: ReadonlyMap<string, ActiveKeyState>;
   edges?: readonly KeyboardEdgeOverlay[];
+  /** Corner text per key code; replaces the clique number. */
+  badges?: Readonly<Record<string, string>>;
+  selectedKey?: string | null;
+  /** Makes the keys focusable buttons. */
+  onSelectKey?: (code: string) => void;
+  /** Null once the pointer leaves the key. */
+  onHoverKey?: (code: string | null) => void;
   ariaLabel?: string;
   class?: string;
 };
@@ -190,7 +197,7 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
   return (
     <svg
       viewBox={`0 0 ${BOARD_WIDTH} ${BOARD_HEIGHT}`}
-      role="img"
+      role={props.onSelectKey === undefined ? "img" : "group"}
       aria-label={props.ariaLabel ?? "ANSI keyboard map"}
       class={cn("h-auto w-full select-none", props.class)}
     >
@@ -247,7 +254,15 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
             return "var(--sub-alt-color)";
           };
 
+          const isSelected = (): boolean => props.selectedKey === code;
+          const corner = (): string | undefined =>
+            props.badges === undefined
+              ? cliqueDisplayNum()?.toString()
+              : props.badges[code];
+          const select = (): void => props.onSelectKey?.(code);
+
           const stroke = (): string => {
+            if (isSelected()) return "var(--text-color)";
             const act = active();
             if (act !== undefined) {
               return act.isError ? "var(--error-color)" : "var(--main-color)";
@@ -264,6 +279,7 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
           };
 
           const strokeWidth = (): string => {
+            if (isSelected()) return "2.4";
             if (active() !== undefined) return "2.2";
             if (visited() !== undefined) return "1.8";
             if (cliqueIdx() !== undefined) return "1.4";
@@ -282,6 +298,31 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
               data-clique-id={cliqueId() ?? ""}
               data-key-active={active() !== undefined ? "true" : "false"}
               data-key-error={active()?.isError === true ? "true" : "false"}
+              role={props.onSelectKey === undefined ? undefined : "button"}
+              tabIndex={props.onSelectKey === undefined ? undefined : 0}
+              aria-pressed={
+                props.onSelectKey === undefined ? undefined : isSelected()
+              }
+              aria-label={
+                props.onSelectKey === undefined
+                  ? undefined
+                  : [label(), corner()].filter(Boolean).join(", ")
+              }
+              class={cn({
+                "cursor-pointer outline-none hover:opacity-80 focus-visible:opacity-70":
+                  props.onSelectKey !== undefined,
+              })}
+              onClick={select}
+              onKeyDown={(e) => {
+                if (props.onSelectKey === undefined) return;
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                select();
+              }}
+              onMouseEnter={() => props.onHoverKey?.(code)}
+              onMouseLeave={() => props.onHoverKey?.(null)}
+              onFocus={() => props.onHoverKey?.(code)}
+              onBlur={() => props.onHoverKey?.(null)}
             >
               <Show when={active() !== undefined}>
                 <rect
@@ -322,23 +363,19 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
               >
                 {label()}
               </text>
-              <Show when={cliqueDisplayNum()}>
-                {(num) => (
+              <Show when={corner()}>
+                {(text) => (
                   <text
                     x={rect.x + rect.w - 4}
                     y={rect.y + 10}
-                    fill={
-                      active() !== undefined
-                        ? "var(--bg-color)"
-                        : "var(--sub-color)"
-                    }
+                    fill={textFill()}
                     style={{
                       "text-anchor": "end",
                       "font-size": "8px",
                       "font-family": "monospace",
                     }}
                   >
-                    {num()}
+                    {text()}
                   </text>
                 )}
               </Show>

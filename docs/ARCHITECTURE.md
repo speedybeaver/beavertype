@@ -174,11 +174,16 @@ Day-1 attribution (`attribute()`) requires **zero external priors, zero tokenizi
 
 ## Skill training engine (V2.0a)
 
-Pure functions; no UI uses them yet.
+Pure functions in `@monkeytype/analysis`. The Train loop on the test page (`analysis/trainSession.ts`) and the Skill Map run on them.
 
 - **Double-letter floor `F_0`** (`computeDoubleLetterFloorMs`): median release-to-press gap over same-key pairs (`ll`, `ee`), the fastest one finger can repeat. Same-key pairs stay out of the finger graph.
 - **Finger model `fm1.0`** (`buildPersonalFingerModel`): which finger hits which key, from timing alone. Pass 1 solves a joint map per hand (reach prior, rollovers, collisions near `F_0` + travel, user pins); pass 2 stores one-way alt-fingering (`E->D` rolls, `D->E` doesn't) as `contextOverrides` without touching the base map. Coaching copy may only name fingers when `canPrescribeAltFinger` allows it.
 - **Skill track** (`skillTrack.ts`): `queued → clean_lock → blend → consolidating → mastered`, and `mastered → slipping` when a gain fades. Mastery needs ≥ 2 days, ≥ 20 cold reps, a ≥ 10% (or ≥ 15 ms) drop against a shrunk baseline, **and** a drop larger than 2.5 standard errors. Without that last condition a static typist banks a median 0.5–4 WPM of pure luck; the shuffled-date null test in `v2-engine.spec.ts` keeps it at ≤ 0.5.
+
+## Skill Map and 3D hands (V2.0c)
+
+- **Skill Map** (`/analysis`, `components/pages/analysis`): speed, skill track and finger map; everything else sits in a closed "Raw telemetry" drawer that mounts only when opened. Test speed counts untargeted runs only (`source: "free"`, not adaptive). Control junctions are never shown, or the comparison would stop being blind. "Train this" (`startTraining`) puts the skill first in `byGoal[goalKey].skills` as `clean_lock`, then restarts the Train session on that goal.
+- **3D hands** (`components/hands`): `QuestHandCanvas` is the only entry point and imports no three.js; everything that does loads behind it, in the `vendor-three` chunk. Without WebGL2 or with reduced motion it renders `fallback`. One renderer is shared and paused while `active` is false. `handIk.ts` is the pose maths, in metres on `ANSI_KEY_GEOMETRY`. The test page shows them above the Clean Lock timing strip (`TrainPreview`), one canvas kept across runs. Tune it on the unlinked `/dev/hands` page. Meshes: MIT `generic-hand` in `static/assets/hands`.
 
 ## Cloud sync endpoints (Phase 1b)
 

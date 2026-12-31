@@ -83,7 +83,7 @@ import { TestResult } from "./result/TestResult";
 import { TestConfig } from "./TestConfig";
 import { TestInitFailed } from "./TestInitFailed";
 import { TestKeymap } from "./TestKeymap";
-import { DidVsShouldPreview } from "./train/DidVsShouldPreview";
+import { TrainPreview } from "./train/TrainPreview";
 import { TrainRibbon } from "./train/TrainRibbon";
 import { Words, wordsModeClasses } from "./Words";
 import { WordsInput } from "./WordsInput";
@@ -422,7 +422,7 @@ export function TestPage(): JSXElement {
         <div>
           <TrainRibbon />
           <Show when={isTrainMode() && getTrainPhase() === "clean_lock"}>
-            <DidVsShouldPreview />
+            <TrainPreview />
           </Show>
         </div>
         <div

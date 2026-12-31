@@ -265,7 +265,10 @@ function LocalAnsiCluster(props: {
 }
 
 export type DidVsShouldPreviewProps = {
-  /** Optional lazy-loaded 3D hand canvas slot (reserved for V2.0c QuestHandCanvas). */
+  /**
+   * The 3D hands. Read twice per mount, so pass an element created once, not
+   * inline JSX (see TrainPreview).
+   */
   handCanvas?: JSXElement;
   /** Force visible in tests or storybook regardless of collapse state. */
   forceVisible?: boolean;
@@ -309,9 +312,13 @@ export function DidVsShouldPreview(props: DidVsShouldPreviewProps): JSXElement {
           )}
           aria-label="Timing comparison preview"
         >
-          {/* Reserved clean slot for V2.0c's lazy-loaded 3D QuestHandCanvas */}
+          {/* Stays empty until the lazy 3D hands load, or if they can't */}
           <Show when={props.handCanvas}>
-            <div data-ui-element="handCanvasSlot" class="w-full">
+            {/* twice as wide as tall: 50vh keeps the words below in view */}
+            <div
+              data-ui-element="handCanvasSlot"
+              class="mx-auto w-full max-w-[50vh] empty:hidden"
+            >
               {props.handCanvas}
             </div>
           </Show>
