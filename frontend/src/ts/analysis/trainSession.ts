@@ -27,6 +27,8 @@ import {
 } from "@monkeytype/analysis";
 import { createSignal } from "solid-js";
 
+import { goalKeyOf } from "./adaptive";
+import { getActiveGoal, toGoalSpec } from "./goals";
 import { getTrainingState, updateTrainingState } from "./trainingState";
 
 export const LANDING_MODE_STORAGE_KEY = "beavertype:sessionMode";
@@ -219,6 +221,15 @@ function getGoalBucket(
 
 function getSkillsForGoal(key: string): SkillTrackEntry[] {
   return getGoalBucket(getTrainingState(), key).skills;
+}
+
+/** The active goal's key once skills are queued for it (on /analysis). */
+function storedGoalKey(): string {
+  const goal = getActiveGoal();
+  const key = goal === null ? null : goalKeyOf(toGoalSpec(goal));
+  return key !== null && getSkillsForGoal(key).length > 0
+    ? key
+    : DEFAULT_TRAIN_GOAL_KEY;
 }
 
 function findSkill(key: string, id: string | null): SkillTrackEntry | null {
@@ -513,10 +524,13 @@ export function initTrainSession(
     force?: boolean;
   } = {},
 ): TrainPhase {
-  if (options.goalKey !== undefined) setGoalKey(options.goalKey);
-  if (sessionInitialized() && options.force !== true) return phase();
+  const key = options.goalKey ?? storedGoalKey();
+  const goalSwitched = key !== goalKey();
+  setGoalKey(key);
+  if (sessionInitialized() && !goalSwitched && options.force !== true) {
+    return phase();
+  }
 
-  const key = goalKey();
   const now = options.now ?? Date.now();
   // Re-read persisted mode on mount/navigation so "Train this" on /analysis activates Train.
   const persistedMode = readInitialLandingMode();

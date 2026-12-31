@@ -77,7 +77,7 @@ export function HandMapBlock(props: HandMapBlockProps): JSXElement {
       ]),
     ),
   );
-  // guesses stay grey, so colour means "measured, or set by you"
+  // guesses stay plain, so a highlight means "measured, or set by you"
   const groups = createMemo<Record<string, string>>(() =>
     Object.fromEntries(
       Object.entries(props.model.keys)
@@ -104,8 +104,8 @@ export function HandMapBlock(props: HandMapBlockProps): JSXElement {
       <div class="flex flex-col gap-1">
         <h2 class="text-base font-semibold text-text">Hand map</h2>
         <p class="text-xs text-sub">
-          Which finger you use for each key. Coloured keys are measured or set
-          by you, grey ones are textbook guesses. Click a key to correct it.
+          Which finger you use for each key. Highlighted keys are measured or
+          set by you, the rest are textbook guesses. Click a key to correct it.
         </p>
       </div>
 

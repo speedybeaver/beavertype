@@ -20,10 +20,11 @@ import {
 
 import { goalKeyOf, toRunSample } from "../../../analysis/adaptive";
 import { type LocalGoal, toGoalSpec } from "../../../analysis/goals";
+import {
+  initTrainSession,
+  LANDING_MODE_STORAGE_KEY,
+} from "../../../analysis/trainSession";
 import { updateTrainingState } from "../../../analysis/trainingState";
-
-/** "train" | "test", read by the test page. */
-export const SESSION_MODE_STORAGE_KEY = "beavertype:sessionMode";
 
 export const UP_NEXT_COUNT = 3;
 const MAX_CARRIER_WORDS = 50;
@@ -323,10 +324,13 @@ export function startTraining(
   });
   if (started) {
     try {
-      window.localStorage.setItem(SESSION_MODE_STORAGE_KEY, "train");
+      window.localStorage.setItem(LANDING_MODE_STORAGE_KEY, "train");
     } catch {
       // storage blocked: train is the default mode anyway
     }
+    // The test page sets its session up once per goal, so restart it here.
+    // This also rereads the mode above.
+    initTrainSession({ goalKey, now, force: true });
   }
   return started;
 }

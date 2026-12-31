@@ -32,11 +32,18 @@ import {
   TRAINING_STATE_STORAGE_KEY,
   updateTrainingState,
 } from "../../../../src/ts/analysis/trainingState";
+import {
+  getActiveSkill,
+  getTrainPhase,
+  initTrainSession,
+  isTrainMode,
+  LANDING_MODE_STORAGE_KEY,
+  resetTrainSessionForTesting,
+} from "../../../../src/ts/analysis/trainSession";
 import { generateUlid } from "../../../../src/ts/analysis/ulid";
 import { AnalysisPage } from "../../../../src/ts/components/pages/analysis/AnalysisPage";
 import {
   masteredOn,
-  SESSION_MODE_STORAGE_KEY,
   startTraining,
   summarizeTestSpeed,
   treatedSkills,
@@ -153,6 +160,7 @@ beforeEach(async () => {
   resetGoalsStoreForTesting();
   adaptiveEngine.resetForTesting();
   reloadTrainingStateForTesting();
+  resetTrainSessionForTesting();
   await analysisStorage.clearAll();
   goal = createGoal({
     label: "Test goal",
@@ -217,6 +225,9 @@ describe("skill map page", () => {
   });
 
   it("trains an up-next skill with one click", async () => {
+    // the user already visited the test page, in Test mode
+    resetTrainSessionForTesting("test");
+    initTrainSession();
     for (let i = 0; i < 40; i += 1) {
       await analysisStorage.saveLog(
         makeLog(goal, START + i * 60_000, { slow: "h" }),
@@ -238,7 +249,15 @@ describe("skill map page", () => {
     expect(TrainingStateV2Schema.safeParse(getTrainingState()).success).toBe(
       true,
     );
-    expect(window.localStorage.getItem(SESSION_MODE_STORAGE_KEY)).toBe("train");
+    expect(window.localStorage.getItem(LANDING_MODE_STORAGE_KEY)).toBe("train");
+    // what the test page will show
+    expect(isTrainMode()).toBe(true);
+    expect(getTrainPhase()).toBe("clean_lock");
+    expect(getActiveSkill()?.id).toBe(skills[0]?.id);
+    // and still shows after a reload, when only the stored goal is known
+    resetTrainSessionForTesting();
+    expect(initTrainSession()).toBe("clean_lock");
+    expect(getActiveSkill()?.id).toBe(skills[0]?.id);
     expect(navigate).toHaveBeenCalledWith({ to: "/" });
   });
 

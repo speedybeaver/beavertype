@@ -368,11 +368,7 @@ export function AnsiKeyboardSvg(props: AnsiKeyboardSvgProps): JSXElement {
                   <text
                     x={rect.x + rect.w - 4}
                     y={rect.y + 10}
-                    fill={
-                      active() !== undefined
-                        ? "var(--bg-color)"
-                        : "var(--sub-color)"
-                    }
+                    fill={textFill()}
                     style={{
                       "text-anchor": "end",
                       "font-size": "8px",
